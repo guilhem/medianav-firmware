@@ -50,6 +50,25 @@ The three entries in `out/SHA256SUMS` should report `OK`. The overlay contains t
 | `aausb.dll` | `build/rt/rtaausb.dll`, renamed for CE startup |
 | `gal-root.pem` | The public Google Automotive Link root from `core/tests/data/gal-root.pem` in the pinned RT checkout |
 
+## Package a private receiver identity
+
+Run `make overlay` first, without credentials. It rejects unexpected files in `out/`. The optional [private packaging step](../tools/private_overlay.py) needs Python 3.10+, [cryptography](https://cryptography.io/en/latest/) 43 or newer and OpenSSL 3 or newer. Run `make test-private-overlay` with the pinned RT checkout to test disposable identities and rejection of the public RT test certificate. Set `PYTHON` to the interpreter path as needed.
+
+Store one multiline **secret** named `MEDIANAV_UNIT_PEM` in a protected CI environment. Supply a receiver identity you are authorized to use. Put one PEM certificate first, followed by its matching unencrypted RSA private key (PKCS#1 or PKCS#8). Preserve the line breaks. Never pass the value on the command line.
+
+Expose the secret only to the final step on a trusted revision. For [GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets), the step after the public build would be
+
+```yaml
+- name: Package private receiver
+  env:
+    MEDIANAV_UNIT_PEM: ${{ secrets.MEDIANAV_UNIT_PEM }}
+  run: make private-overlay
+```
+
+Use a fresh workspace for each run. The step checks the public checksums, certificate dates, key match and CE size limits. It rejects the RT test identity and refuses to overwrite an existing `private/overlay/`. It writes exactly the three public files plus `unit.pem` and `unit.key` under `private/overlay/Storage Card/System/`. It omits `phone.pin`. A successful build cannot establish whether a phone accepts the identity.
+
+**Treat the entire private overlay as a secret.** Anyone who can read the image can recover the key. Use a protected delivery channel and destroy the disposable workspace after use. Never run this step on untrusted pull requests or include the private output in logs, caches, public artifacts or releases. Publish only the public files listed above. To rotate the identity, replace the secret and rebuild in a fresh workspace.
+
 ## Phone authentication and driving state
 
 The dashboard needs its own local `unit.pem` and `unit.key` beside `AppMain.exe`. These identify the receiver to the phone. Keep both out of Git and distributed overlays. The QEMU tests generate temporary identities. The build never copies a test receiver identity from RT.

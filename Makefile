@@ -16,14 +16,31 @@ CFLAGS_APP := -std=c11 -O2 -Wall -Wextra -Werror -Iapp -Iradio -Imedia
 CE_TARGET := -target mipsel-pc-wince6.0-gnu -march=mips2 -ffreestanding -fno-builtin -nostdlib
 
 .DELETE_ON_ERROR:
-.PHONY: overlay wince-appmain test test-appmain test-bluetooth FORCE
+.PHONY: overlay private-overlay wince-appmain test test-private-overlay test-appmain test-bluetooth FORCE
+
+# Only the standalone packaging step receives the secret. Never pass it to the compiler or tests.
+ifneq ($(MAKECMDGOALS),private-overlay)
+unexport MEDIANAV_UNIT_PEM
+endif
 
 overlay: wince-appmain
+	@if test -e out; then \
+	    extra=$$(find out ! -type d ! \( -type f \( -path out/SHA256SUMS \
+	        -o -path "out/Storage Card/System/AppMain.exe" -o -path "out/Storage Card/System/aausb.dll" \
+	        -o -path "out/Storage Card/System/gal-root.pem" \) \) -print -quit) && test -z "$$extra" || \
+	        { echo "Unexpected files in out/. Use a clean public output directory." >&2; exit 1; }; \
+	fi
 	install -Dm644 build/rt/AppMain.exe "out/Storage Card/System/AppMain.exe"
 	install -Dm644 build/rt/rtaausb.dll "out/Storage Card/System/aausb.dll"
 	install -Dm644 "$(RT)/core/tests/data/gal-root.pem" "out/Storage Card/System/gal-root.pem"
 	cd out && sha256sum "Storage Card/System/AppMain.exe" "Storage Card/System/aausb.dll" \
 	    "Storage Card/System/gal-root.pem" > SHA256SUMS
+
+private-overlay:
+	@$(PYTHON) -I tools/private_overlay.py
+
+test-private-overlay:
+	$(PYTHON) -I tests/private_overlay.py "$(RT)/core/tests/data/jvc-headunit.crt"
 
 test: build/appmain-ui-test build/radio-test build/trip-test build/rgb565-test build/local-audio-test
 	./build/appmain-ui-test
