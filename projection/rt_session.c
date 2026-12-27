@@ -10,8 +10,6 @@
 #include "phone_media.h"
 #include "dashboard.h"
 
-uint32_t lab_bound_keys(const rtaa_receiver *);
-int lab_video_focus(rtaa_receiver *, bool);
 void plat_mic_request(void);
 
 _Static_assert(RTAA_CE_CHUNK == EHCI_BULK_MAX, "CE transport must fit a full bulk transfer");
@@ -22,6 +20,7 @@ static rtaa_transport usb;
 static const char *cert, *key;
 static BYTE pin[32];
 static unsigned bindings;
+static LabPhoneInfo info;
 static int dark, sensor_due, recover, video_open;
 static struct {
     int open, voice, second, stalled;
@@ -206,21 +205,54 @@ static int status(void *ctx, const rtaa_media_status *s)
     return RTAA_OK;
 }
 
-static int metadata(void *ctx, const rtaa_media_metadata *info)
+static int metadata(void *ctx, const rtaa_media_metadata *m)
 {
     (void)ctx;
-    (void)info;
+    _Static_assert(sizeof info.title == sizeof m->title && sizeof info.artist == sizeof m->artist,
+                   "Copy bounded receiver strings before the callback returns");
+    memcpy(info.title, m->title, sizeof info.title);
+    memcpy(info.artist, m->artist, sizeof info.artist);
+    plat_phone_info(&info);
     return RTAA_OK;
 }
 
 static void reset(void *ctx)
 {
     (void)ctx;
+    memset(info.title, 0, sizeof info.title);
+    memset(info.artist, 0, sizeof info.artist);
+    plat_phone_info(&info);
     plat_playback(LAB_UNREPORTED);
+}
+
+static void battery(void *ctx, const rtaa_battery_status *status)
+{
+    (void)ctx;
+    info.battery = status->has_level ? (int)status->level : -1;
+    plat_phone_info(&info);
+}
+
+static int calls(void *ctx, const rtaa_phone_status *status)
+{
+    (void)ctx;
+    info.call = 0;
+    for (size_t i = 0; status && i < status->calls_count; ++i) {
+        unsigned state = status->calls[i].state;
+        if (state == 4 || (!info.call && state != 3))
+            info.call = state;
+    }
+    plat_phone_info(&info);
+    return RTAA_OK;
+}
+
+static void clear_calls(void *ctx)
+{
+    calls(ctx, NULL);
 }
 
 int rt_begin(HANDLE dev, int night)
 {
+    info = (LabPhoneInfo){.battery = -1};
     dark = night;
     sensor_due = recover = bindings = video_open = mic.voice = 0;
     const rtaa_allocator memory = {NULL, allocate, release};
@@ -231,13 +263,15 @@ int rt_begin(HANDLE dev, int night)
                 .random = entropy, .peer_fingerprint = verify_phone},
         .sink = {.start = start, .data = data, .stop = stop, .video_focus = focus, .audio_focus = sound,
                  .microphone = capture, .voice_session = voice, .sensor_start = subscribe, .sensor_stop = unsubscribe,
-                 .media_status = status, .media_metadata = metadata, .media_info_reset = reset},
+                 .media_status = status, .media_metadata = metadata, .media_info_reset = reset,
+                 .battery_status = battery, .phone_status = calls, .phone_reset = clear_calls},
         .geometry = {LAB_WIDTH, LAB_HEIGHT, 0, 0, 0, 0, LAB_WIDTH, LAB_HEIGHT},
         .channels = {
             [RTAA_VIDEO] = {AA_CH_VIDEO, AA_VIDEO_MSG_MAX}, [RTAA_INPUT] = {AA_CH_INPUT, 4096},
             [RTAA_MEDIA] = {AA_CH_MEDIA, AA_MSG_MAX}, [RTAA_SYSTEM] = {AA_CH_SYSTEM, AA_MSG_MAX},
             [RTAA_SPEECH] = {AA_CH_SPEECH, AA_MSG_MAX}, [RTAA_SENSOR] = {AA_CH_SENSOR, 4096},
-            [RTAA_MIC] = {AA_CH_MIC, 4096}, [RTAA_MEDIA_INFO] = {9, AA_MSG_MAX},
+            [RTAA_MIC] = {AA_CH_MIC, 4096}, [RTAA_MEDIA_INFO] = {9, AA_VIDEO_MSG_MAX},
+            [RTAA_PHONE] = {10, 65536},
         },
         .name = "Media Nav Lab", .manufacturer = "Lab", .model = "CE",
         .io_timeout_ms = POLL_MS, .write_timeout_ms = 2000, .version_write_timeout_ms = 5000,
@@ -283,7 +317,7 @@ int rt_poll(void)
     if (video_open && !open)
         plat_show(0);
     video_open = open;
-    unsigned mask = lab_bound_keys(receiver);
+    unsigned mask = rtaa_receiver_bound_keys(receiver);
     if (mask != bindings)
         plat_phone_keys(bindings = mask);
     if (sensor_due) {
@@ -291,8 +325,7 @@ int rt_poll(void)
         rtaa_receiver_night(receiver, dark);
     }
     if (recover) {
-        recover = 0;
-        rtaa_receiver_request_keyframe(receiver);
+        recover = rtaa_receiver_request_keyframe(receiver) == RTAA_AGAIN;
     }
     drain();
     return 0;
@@ -322,5 +355,5 @@ void aa_night(int enabled)
 
 void aa_video_focus(int projected)
 {
-    lab_video_focus(receiver, projected);
+    rtaa_receiver_video_focus(receiver, projected);
 }

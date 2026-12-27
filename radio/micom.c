@@ -2,7 +2,11 @@
 #include "micom.h"
 
 /* Observed Media Nav Evolution 9.1.3 layout. See the MediaNav Lab radio notes. */
-enum { BAND = 4, KHZ = 8, RDS = 0xa8c, CHARSET = 0xa96, PS = 0xa97, RT = 0xaa3 };
+enum {
+    BAND = 4, KHZ = 8, BANK = 12, BANK_SIZE = 0x540, OPTIONS = 0xa8c,
+    CHARSET = 0xa96, PS = 0xa97, RT = 0xaa3, SCAN = 0xae7, SOURCE = 0xaec,
+    VOLUME = 0xaee, TONE = 0xaf3, END = 0xaf9
+};
 
 /* The dashboard font supports printable ASCII and these French letters. */
 static char *letter(char *dst, unsigned byte, unsigned charset)
@@ -41,22 +45,6 @@ static void decode_field(char *dst, const unsigned char *src, unsigned length, u
     *dst = 0;
 }
 
-int micom_audio(MicomAudio *out, const volatile unsigned char *map, unsigned size)
-{
-    enum { SOURCE = 0xaec, VOLUME = 0xaee };
-    *out = (MicomAudio){.source = -1, .volume = -1};
-    if (!map || size != MICOM_SIZE)
-        return 0;
-    unsigned source = map[SOURCE], volume = map[VOLUME], band = map[BAND];
-    if (source != map[SOURCE] || volume != map[VOLUME] || band != map[BAND] ||
-        source > 9 || band > 1)
-        return 0;
-    out->source = source;
-    out->volume = volume <= 31 ? (int)volume : -1;
-    out->band = band;
-    return 1;
-}
-
 int micom_flags(const volatile unsigned char *map, unsigned size)
 {
     if (!map || size != MICOM_SIZE)
@@ -67,35 +55,56 @@ int micom_flags(const volatile unsigned char *map, unsigned size)
     return flags & (MICOM_LIGHTS | MICOM_IGNITION);
 }
 
-enum MicomResult micom_decode(RadioStation *out, const volatile unsigned char *map, unsigned size)
+/* Only sample the radio region. The writer takes no lock and can change bands
+   while copying a station name, so verify all fields before publishing any. */
+enum MicomResult micom_audio(MicomAudio *out, const volatile unsigned char *map, unsigned size)
 {
-    out->khz = 0;
-    out->ps[0] = out->text[0] = 0;
+    *out = (MicomAudio){.source = -1, .volume = -1, .band = -1, .preset = -1, .listed = -1};
     if (!map || size != MICOM_SIZE)
         return MICOM_UNAVAILABLE;
-
-    /* Sample only the radio fields. Reject changes during a concurrent update. */
-    unsigned char data[RT + 64 - RDS];
-    unsigned char channel[8];
-    for (unsigned i = 0; i < sizeof channel; i++)
-        channel[i] = map[BAND + i];
-    for (unsigned i = 0; i < sizeof data; i++)
-        data[i] = map[RDS + i];
-    for (unsigned i = 0; i < sizeof data; i++)
-        if (data[i] != map[RDS + i])
+    unsigned char data[END];
+    for (unsigned i = BAND; i < END; ++i)
+        data[i] = map[i];
+    for (unsigned i = BAND; i < END; ++i)
+        if (map[i] != data[i])
             return MICOM_RETRY;
-    for (unsigned i = 0; i < sizeof channel; i++)
-        if (channel[i] != map[BAND + i])
-            return MICOM_RETRY;
-
-    const unsigned char *freq = channel + (KHZ - BAND);
-    unsigned khz = freq[0] | freq[1] << 8 | freq[2] << 16 | (unsigned)freq[3] << 24;
-    if (channel[0] || khz < 87500 || khz > 108000 || khz % 50 || data[0] > 1)
+    if (data[SOURCE] > 9 || data[BAND] > 1)
         return MICOM_UNAVAILABLE;
-    out->khz = khz;
-    if (data[0]) {
-        decode_field(out->ps, data + (PS - RDS), 8, data[CHARSET - RDS]);
-        decode_field(out->text, data + (RT - RDS), 64, data[CHARSET - RDS]);
+
+    out->source = data[SOURCE];
+    out->volume = data[VOLUME] <= 31 ? data[VOLUME] : -1;
+    out->band = data[BAND];
+    out->scanning = data[SCAN] == 1;
+    out->progress = data[SCAN + 1];
+    if (data[0xa93] < RADIO_PRESETS)
+        out->preset = data[0xa93];
+    if (data[0xa94] < RADIO_LIST)
+        out->listed = data[0xa94];
+    for (int i = 0; i < SETTING_COUNT; i++) {
+        int value = i < RDS ? data[TONE + i] : data[OPTIONS + i - RDS];
+        int valid = i == AUTO_VOLUME ? value <= 5 : i < RDS ? value >= 123 && value <= 133 : value <= 1;
+        out->setting[i] = valid ? value : -1;
     }
-    return MICOM_FM;
+
+    unsigned charset = data[CHARSET];
+    const unsigned char *entry = data + BANK + out->band * BANK_SIZE;
+    for (int i = 0; i < RADIO_SLOTS; i++) {
+        decode_field(out->name[i], entry, 16, charset);
+        entry += 16;
+        if (i >= RADIO_PRESETS) {
+            decode_field(out->frequency[i - RADIO_PRESETS], entry, 16, charset);
+            entry += 16;
+        }
+    }
+
+    const unsigned char *f = data + KHZ;
+    unsigned khz = f[0] | f[1] << 8 | f[2] << 16 | (unsigned)f[3] << 24;
+    if (radio_valid(out->band, khz)) {
+        out->station.khz = khz;
+        if (!out->band && out->setting[RDS] == 1) {
+            decode_field(out->station.ps, data + PS, 8, charset);
+            decode_field(out->station.text, data + RT, 64, charset);
+        }
+    }
+    return MICOM_OK;
 }

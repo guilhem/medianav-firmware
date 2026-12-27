@@ -4,7 +4,6 @@
 #include <string.h>
 #include <aausb.h>
 #include "ehci.h"
-#include "rt_driver.h"
 
 static BOOL request(HANDLE dev, DWORD code, DWORD *input, DWORD *output)
 {
@@ -21,9 +20,8 @@ static BOOL request(HANDLE dev, DWORD code, DWORD *input, DWORD *output)
 
 int accessory_attached(HANDLE dev)
 {
-    /* Only the first port is wired on the synthetic board. */
-    DWORD present;
-    return request(dev, LAB_ATTACHED, NULL, &present) ? (int)present : -1;
+    DWORD state;
+    return request(dev, IOCTL_AAU_PORT, NULL, &state) ? (int)state : AAU_PORT_UNAVAILABLE;
 }
 
 BOOL start_accessory(HANDLE dev)

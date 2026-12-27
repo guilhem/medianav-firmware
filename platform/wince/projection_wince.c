@@ -2,6 +2,7 @@
 /* Connect the RT receiver to the Windows CE dashboard in the emulator. */
 #include "accessory_wince.h"
 #include "dashboard.h"
+#include "micom_radio.h"
 #include "phone_media.h"
 #include "projection_wince.h"
 #include "video.h"
@@ -32,14 +33,16 @@ static enum LabPhone link = LAB_PHONE_UNPLUGGED;
 static int relaunch;
 static unsigned short frames[2][AA_WIDTH * AA_HEIGHT];
 static int front, displayed, pressed, night;
+static struct Touch { int action, x, y; } release_touch;
 static unsigned phone_keys;
 static enum LabPlayback playback;
+static LabPhoneInfo phone_info = {.battery = -1};
 static struct Controls {
     int night_changed, resume, tick, count;
     DWORD down_at;
     unsigned key;
     DWORD key_at;
-    struct { int action, x, y; } touches[3]; /* DOWN, latest MOVE, UP */
+    struct Touch touches[3]; /* DOWN, latest MOVE, UP */
 } pending;
 
 void core_lock(void) { WaitForSingleObject(mutex, INFINITE); }
@@ -62,14 +65,16 @@ void plat_log(const char *format, ...)
 static void show(enum View next)
 {
     EnterCriticalSection(&ui);
+    if (view != next)
+        pending.key = 0;
     view = next;
-    pending.key = 0;
     pending.resume = 0;
     if (view == PROJECTED)
         front ^= 1;
     else
         pending.count = pressed = 0;
     if (view == OFF) {
+        phone_info = (LabPhoneInfo){.battery = -1};
         phone_keys = 0;
         playback = LAB_UNREPORTED;
         pending = (struct Controls){0};
@@ -135,7 +140,7 @@ static DWORD controls(void *unused)
 
         for (int i = 0; port && view == PROJECTED && i < due.count; ++i)
             aa_touch(due.touches[i].action, due.touches[i].x, due.touches[i].y);
-        if (port && due.key && (view == NATIVE || view == RETRY) && GetTickCount() - due.key_at < 1000) {
+        if (port && due.key && (view == NATIVE || view == RETRY || view == PROJECTED) && GetTickCount() - due.key_at < 1000) {
             aa_phone_key(due.key - 1, 1);
             if (port)
                 aa_phone_key(due.key - 1, 0);
@@ -190,22 +195,34 @@ int plat_video(const uint8_t *data, size_t length)
     return 0;
 }
 
-int projection_draw(unsigned short *pixels)
+int projection_draw(unsigned short *pixels, int covered)
 {
     EnterCriticalSection(&ui);
     displayed = view == PROJECTED;
+    if (covered && pressed) {
+        /* A camera or standby window can consume the physical release. */
+        if (pending.count && pending.touches[0].action == AA_TOUCH_DOWN)
+            pending.count = 0;
+        else {
+            pending.touches[pending.count++] = release_touch;
+            SetEvent(wake);
+        }
+        pressed = 0;
+    }
     static int projected;
     if (displayed)
         projected = 1;
     else if (projected && link == LAB_PHONE_UNPLUGGED) {
         projected = 0;
         lab_show_radio();
+        micom_return_to_radio();
     }
-    if (displayed)
+    if (displayed && !covered)
         memcpy(pixels, frames[front], sizeof(frames[front]));
-    else
-        lab_set_phone(pending.resume || view == WAITING ? LAB_PHONE_WAITING : view == NATIVE ? LAB_PHONE_READY :
-                      view == RETRY ? LAB_PHONE_RETRY : relaunch ? LAB_PHONE_DETECTING : link, phone_keys, playback);
+    lab_set_phone(pending.resume || view == WAITING ? LAB_PHONE_WAITING :
+                  displayed || view == NATIVE ? LAB_PHONE_READY : view == RETRY ? LAB_PHONE_RETRY :
+                  relaunch ? LAB_PHONE_DETECTING : link, phone_keys, playback);
+    lab_set_phone_info(&phone_info);
     LeaveCriticalSection(&ui);
     return displayed;
 }
@@ -222,10 +239,8 @@ int projection_touch(int action, int x, int y)
         if (action == AA_TOUCH_MOVE && pending.count &&
             pending.touches[pending.count - 1].action == AA_TOUCH_MOVE)
             --pending.count;
-        int i = pending.count++;
-        pending.touches[i].action = action;
-        pending.touches[i].x = x;
-        pending.touches[i].y = y;
+        pending.touches[pending.count++] = (struct Touch){action, x, y};
+        release_touch = (struct Touch){AA_TOUCH_UP, x, y};
         pressed = action != AA_TOUCH_UP;
         SetEvent(wake);
     }
@@ -273,7 +288,8 @@ void projection_volume(void)
 
 static void redraw_dashboard(void)
 {
-    if ((view == NATIVE || view == RETRY) && !PostMessageW(window, LAB_FRAME, 0, 0))
+    /* Steering keys need current playback state even over a still phone image. */
+    if ((view == NATIVE || view == RETRY || view == PROJECTED) && !PostMessageW(window, LAB_FRAME, 0, 0))
         failed = 1;
 }
 
@@ -283,6 +299,7 @@ void plat_phone_keys(unsigned mask)
     pending.key = 0;
     phone_keys = mask;
     LeaveCriticalSection(&ui);
+    NKDbgPrintfW(L"LAB projection bindings=%u\n", mask);
     redraw_dashboard();
 }
 
@@ -291,6 +308,16 @@ void plat_playback(unsigned state)
     EnterCriticalSection(&ui);
     int changed = playback != state;
     playback = (enum LabPlayback)state;
+    LeaveCriticalSection(&ui);
+    if (changed)
+        redraw_dashboard();
+}
+
+void plat_phone_info(const LabPhoneInfo *info)
+{
+    EnterCriticalSection(&ui);
+    int changed = memcmp(&phone_info, info, sizeof phone_info);
+    phone_info = *info;
     LeaveCriticalSection(&ui);
     if (changed)
         redraw_dashboard();
@@ -308,7 +335,9 @@ void projection_action(enum LabAction action)
         (link == LAB_PHONE_ENDED || link == LAB_PHONE_INTERRUPTED)) {
         relaunch = 1;
         lab_set_phone(LAB_PHONE_DETECTING, 0, LAB_UNREPORTED);
-    } else if ((view == NATIVE || view == RETRY) && !pending.resume && (action == LAB_RESUME_PHONE || can_queue)) {
+    } else if (((view == NATIVE || view == RETRY) && !pending.resume &&
+                (action == LAB_RESUME_PHONE || can_queue)) ||
+               (view == PROJECTED && can_queue && action != LAB_NAVIGATION)) {
         if (action != LAB_RESUME_PHONE) {
             pending.key = slot + 1;
             pending.key_at = now;
@@ -355,12 +384,17 @@ static BOOL session(HANDLE device, wait_state *state, enum LabPhone *after)
     while (!rc && !failed && WaitForSingleObject(closing, 0) != 0) {
         rc = rt_poll();
         core_unlock();
+        Sleep(0); /* Give the microphone and input threads a turn between USB polls. */
         core_lock();
     }
     port = NULL;
     rt_end();
+    /* Discard the previous phone's images before handing USB back to CE. */
+    EnterCriticalSection(&ui);
+    memset(frames, 0, sizeof frames);
+    LeaveCriticalSection(&ui);
     BOOL ok = release_port();
-    int detached = ok && accessory_attached(device) == 0;
+    int detached = rc == RTAA_EDETACHED || (ok && accessory_attached(device) == AAU_PORT_ABSENT);
     if (rc == 1) {
         *after = LAB_PHONE_ENDED;
         NKDbgPrintfW(L"LAB RT closed\n");
@@ -390,8 +424,8 @@ static BOOL watch_port(HANDLE dev)
     int ready = 0, storage = 0;
     DWORD status;
     while ((status = WaitForSingleObject(closing, 250)) == WAIT_TIMEOUT) {
-        int plugged = accessory_attached(dev);
-        if (plugged < 0)
+        int plugged = dev ? accessory_attached(dev) : 0;
+        if (plugged == AAU_PORT_UNAVAILABLE)
             continue;
         int stick = GetFileAttributesW(AAU_STICK) != (DWORD)-1;
         /* The mount folder can appear before its marker is readable. */
@@ -409,15 +443,15 @@ static BOOL watch_port(HANDLE dev)
         /* A quick device swap can keep state.used set after the mount is gone. */
         if (stick || !plugged)
             after = LAB_PHONE_INTERRUPTED;
-        int start = wait_step(&state, plugged, stick, GetTickCount());
-        enum LabPhone next = stick ? LAB_PHONE_STORAGE : !plugged ? LAB_PHONE_UNPLUGGED :
+        int start = dev && wait_step(&state, plugged, stick, GetTickCount());
+        enum LabPhone next = stick ? LAB_PHONE_STORAGE : !dev ? LAB_PHONE_ERROR : !plugged ? LAB_PHONE_UNPLUGGED :
                              start ? LAB_PHONE_CONNECTING : state.used ? after : LAB_PHONE_DETECTING;
         int changed = link != next;
         link = next;
         LeaveCriticalSection(&ui);
         if (changed)
             show(OFF);
-        int idle = !plugged && !stick && !state.used;
+        int idle = dev && !plugged && !stick && !state.used;
         if (idle && !ready)
             NKDbgPrintfW(L"LAB AAU attach peer\n");
         ready = idle;
@@ -475,6 +509,8 @@ static void unavailable(void)
     relaunch = 0;
     LeaveCriticalSection(&ui);
     show(OFF);
+    /* CE mounts flash drives independently of the projection driver and identity. */
+    watch_port(NULL);
 }
 
 static DWORD run(void *unused)

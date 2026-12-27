@@ -8,37 +8,46 @@ AA ?= build/medianav-android-auto
 BEARSSL ?= build/bearssl-0.6
 H264BSD ?= build/h264bsd
 
-APP := app/dashboard.c app/raster.c radio/radio.c
-HEADERS := app/dashboard.h app/raster.h radio/radio.h third_party/font/glyphs.inc
-CFLAGS_APP := -std=c11 -O2 -Wall -Wextra -Werror -Iapp -Iradio
+RADIO := radio/radio.c radio/micom.c radio/trip.c
+MEDIA := media/library.c media/format.c
+APP := app/dashboard.c app/raster.c app/audio.c app/radio_page.c app/settings.c app/usb_page.c $(RADIO)
+HEADERS := $(wildcard app/*.h radio/*.h media/*.h) third_party/font/glyphs.inc
+CFLAGS_APP := -std=c11 -O2 -Wall -Wextra -Werror -Iapp -Iradio -Imedia
 CE_TARGET := -target mipsel-pc-wince6.0-gnu -march=mips2 -ffreestanding -fno-builtin -nostdlib
 
 .DELETE_ON_ERROR:
-.PHONY: overlay wince-appmain test test-appmain FORCE
+.PHONY: overlay wince-appmain test test-appmain test-bluetooth FORCE
 
 overlay: wince-appmain
 	install -Dm644 build/rt/AppMain.exe "out/Storage Card/System/AppMain.exe"
 	install -Dm644 build/rt/rtaausb.dll "out/Storage Card/System/aausb.dll"
 	cd out && sha256sum "Storage Card/System/AppMain.exe" "Storage Card/System/aausb.dll" > SHA256SUMS
 
-test: build/appmain-ui-test build/radio-test build/rgb565-test
+test: build/appmain-ui-test build/radio-test build/trip-test build/rgb565-test build/local-audio-test
 	./build/appmain-ui-test
 	./build/radio-test
+	./build/trip-test
+	./build/local-audio-test
 	./build/rgb565-test
 
 build:
 	mkdir -p $@
 
 build/appmain-ui-test: $(APP) $(HEADERS) tests/appmain_ui.c
-build/radio-test: app/audio.c app/audio.h app/dashboard.h radio/micom.c radio/micom.h radio/radio.h radio/radio.c tests/radio.c
+build/local-audio-test: $(MEDIA) $(wildcard media/*.h) platform/wince/local_audio.c platform/wince/local_audio.h \
+                        platform/wince/directshow.c platform/wince/directshow.h media/tests/local_audio.c media/tests/windows.h Makefile | build
+	$(CC) $(CFLAGS_APP) -fshort-wchar -Imedia/tests -Iplatform/wince $(MEDIA) platform/wince/directshow.c media/tests/local_audio.c -o $@
+build/radio-test: app/audio.c $(HEADERS) $(RADIO) tests/radio.c
+build/trip-test: radio/trip.c $(wildcard radio/*.h) tests/trip.c
 build/rgb565-test: projection/rgb565.c projection/rgb565.h tests/rgb565.c
-build/appmain-ui-test build/radio-test build/rgb565-test: Makefile | build
+build/appmain-ui-test build/radio-test build/trip-test build/rgb565-test: Makefile | build
 	$(CC) $(CFLAGS_APP) -Iprojection $(filter %.c,$^) -o $@
 
 build/libcoredll.a: $(WINCE_SDK)/defs/coredll.def
 build/libwave.a: platform/wince/wave.def
+build/libole32.a: platform/wince/ole32.def
 build/libdriver.a: platform/wince/coredll-extra.def
-build/libcoredll.a build/libwave.a build/libdriver.a: | build
+build/libcoredll.a build/libwave.a build/libdriver.a build/libole32.a: | build
 	"$(RETRO)/bin/llvm-dlltool" -m r4000 -d $< -l $@
 
 build/bearssl/libbearssl.a: $(BEARSSL)/Makefile $(wildcard $(BEARSSL)/src/*/*.c $(BEARSSL)/src/*.h $(BEARSSL)/inc/*.h) \
@@ -68,7 +77,8 @@ include projection/rt.mk
 
 wince-appmain: build/rt/AppMain.exe build/rt/rtaausb.dll
 
-build/rt/AppMain.exe: Makefile build/libcoredll.a app/audio.c app/audio.h radio/micom.c radio/micom.h platform/wince/micom_radio.c \
+build/rt/AppMain.exe: Makefile build/libcoredll.a platform/wince/micom_radio.c \
+                      $(MEDIA) platform/wince/local_audio.c platform/wince/directshow.c build/libole32.a \
                       $(wildcard platform/wince/*.h platform/wince/include/*.h platform/wince/compat/*.h) \
                       build/libdriver.a $(APP) $(HEADERS) platform/wince/main.c platform/wince/projection_wince.c \
                       $(AA)/platform/wince/wait.c $(AA)/platform/wince/wait.h \
@@ -90,3 +100,8 @@ test-appmain: overlay
 	PYTHONPATH="$(LAB)/tests:$(LAB)/rom" $(PYTHON) -B tests/emulator.py "$(IMAGE)" "$(SIM)"
 	cmp "out/Storage Card/System/AppMain.exe" build/rt/AppMain.exe
 	cmp "out/Storage Card/System/aausb.dll" build/rt/rtaausb.dll
+
+test-bluetooth: overlay
+	@test -f "$(IMAGE)" && test -d "$(SIM)" && test -x "$(QEMU_BLUE)" || \
+	    { echo "Set IMAGE, SIM and QEMU_BLUE to the CE kernel, simulator and UART0-enabled QEMU" >&2; exit 1; }
+	PYTHONPATH="$(LAB)/tests:$(LAB)/rom" $(PYTHON) -B tests/bluetooth.py "$(IMAGE)" "$(SIM)" "$(QEMU_BLUE)"

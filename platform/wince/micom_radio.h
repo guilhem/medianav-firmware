@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #pragma once
-#include "audio.h"
+#include "dashboard.h"
 
-/* Poll and dispatch only from the CE window thread. */
-enum MicomResult micom_radio_read(RadioStation *out, int *flags, MicomAudio *audio);
-int micom_control(enum LabAction action, MicomAudio audio);
+/* CE window thread only. */
+void micom_ready(void);
+int micom_poll(LabRequest request);
+void micom_return_to_radio(void);
+int bluetooth_poll(void);

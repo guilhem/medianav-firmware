@@ -1,51 +1,30 @@
 /* SPDX-License-Identifier: MIT */
 #include "radio.h"
 
-/* Fictional services, including one with no RDS. */
-static const RadioStation demo[RADIO_PRESETS] = {
-    {88400, "Aurore", "Le réveil en direct"},
-    {94700, "", ""},
-    {103200, "Rivage", "Le journal de la région"},
-};
-
-void radio_reset(Radio *radio)
+/* European plan used by the emulator's 9.1.3 profile. */
+int radio_valid(int band, unsigned khz)
 {
-    radio->preset = 0;
-    for (int i = 0; i < RADIO_PRESETS; i++) {
-        RadioPreset *preset = &radio->presets[i];
-        preset->station = &demo[i];
-        char *label = preset->label;
-        if (demo[i].ps[0]) {
-            for (const char *s = demo[i].ps; *s; s++)
-                *label++ = *s;
-            *label++ = ' ';
-        }
-        radio_frequency(label, demo[i].khz);
-    }
-}
-
-void radio_select(Radio *radio, int preset)
-{
-    if (radio->preset >= 0 && (unsigned)preset < RADIO_PRESETS)
-        radio->preset = preset;
-}
-
-void radio_observe(Radio *radio, const RadioStation *station)
-{
-    radio->preset = -1;
-    radio->received = *station;
-    radio->received.ps[sizeof station->ps - 1] = 0;
-    radio->received.text[sizeof station->text - 1] = 0;
-}
-
-const RadioStation *radio_current(const Radio *radio)
-{
-    return radio->preset < 0 ? &radio->received : radio->presets[radio->preset].station;
+    if (band == 0)
+        return khz >= 87500 && khz <= 108000 && khz % 50 == 0;
+    return band == 1 && ((khz >= 149 && khz <= 283) || (khz >= 522 && khz <= 1611));
 }
 
 void radio_frequency(char label[RADIO_LABEL], unsigned khz)
 {
     char *p = label;
+    if (radio_valid(1, khz)) {
+        if (khz >= 1000)
+            *p++ = '1';
+        *p++ = '0' + khz / 100 % 10;
+        *p++ = '0' + khz / 10 % 10;
+        *p++ = '0' + khz % 10;
+        *p++ = ' ';
+        *p++ = 'k';
+        *p++ = 'H';
+        *p++ = 'z';
+        *p = 0;
+        return;
+    }
     *p++ = 'F';
     *p++ = 'M';
     *p++ = ' ';

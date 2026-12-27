@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 #include <assert.h>
+#include <stdio.h>
 #include <limits.h>
 #include <string.h>
 
-#include "dashboard.h"
+#include "view.h"
 
 static unsigned short pixels[LAB_WIDTH * LAB_HEIGHT], before[LAB_WIDTH * LAB_HEIGHT];
 
@@ -31,163 +32,227 @@ static void event(unsigned code, unsigned value)
     assert(changed());
 }
 
-static void check_home(void)
+static void tap(int x, int y, enum LabAction kind, int value)
 {
-    LabControl control;
-    lab_reset();
-    lab_set_radio(&(RadioStation){0});
-    for (int status = LAB_NO_PHONE; status <= LAB_PHONE_ERROR; ++status) {
-        int live = status == LAB_PHONE_READY || status == LAB_PHONE_RETRY;
-        int ended = status == LAB_PHONE_ENDED || status == LAB_PHONE_INTERRUPTED;
-        enum LabAction expected = live ? LAB_RESUME_PHONE : ended ? LAB_RELAUNCH_PHONE : LAB_NONE;
-        lab_set_phone(status, 15, LAB_PLAYING);
-        lab_draw(pixels);
-
-        /* Four native pages, Radio, Quit, then the header and tile actions when they exist. */
-        int count = 0;
-        while (lab_control(count, &control)) {
-            assert(control.bounds.x >= 0 && control.bounds.y >= 0);
-            assert(control.bounds.x + control.bounds.width <= LAB_WIDTH);
-            assert(control.bounds.y + control.bounds.height <= LAB_HEIGHT);
-            assert(control.bounds.width >= 44 && control.bounds.height >= 44);
-            ++count;
-        }
-        assert(count == (expected ? 8 : 6));
-        assert(!strcmp(label(4), "Quitter"));
-        assert(!strcmp(label(expected ? 6 : 5), "Radio FM"));
-        assert(!strcmp(label(7), expected ? "Android Auto" : ""));
-        assert(lab_tap(714, 46) == LAB_QUIT);
-        assert(lab_tap(536, 46) == expected); /* Header button. */
-        assert(lab_tap(592, 204) == expected); /* Android Auto tile. */
-        assert(lab_tap(702, 199) == expected && lab_volume() == 6); /* No hidden mute. */
-        assert(lab_tap(588, 307) == expected && lab_volume() == 6); /* No hidden volume. */
-        assert(label(0)[0] && !lab_radio());
-    }
-    assert(!lab_control(INT_MIN, &control) && !lab_control(INT_MAX, &control));
-
-    lab_set_phone(LAB_PHONE_UNPLUGGED, 0, LAB_UNREPORTED);
-    assert(lab_tap(208, 204) == LAB_NONE && lab_radio()); /* Radio tile, audio unavailable. */
-    assert(lab_control(11, &control) && !lab_control(12, &control)); /* Nav, Quit, 7 radio controls. */
-    assert(lab_tap(62, 424) == LAB_NONE && !lab_radio()); /* Native Accueil. */
+    LabRequest r = lab_tap(x, y);
+    if (r.kind != kind || r.value != value)
+        fprintf(stderr, "Page %d tap at (%d,%d) got %d,%d expected %d,%d\n", ui.page, x, y, r.kind, r.value, kind, value);
+    assert(r.kind == kind && r.value == value);
 }
 
-static const int radio_taps[7][2] = {
-    {145, 124}, {400, 124}, {655, 124}, {146, 337}, {375, 337}, {585, 337}, {704, 337},
-};
-
-/* Taps every radio control: bit i of sent expects the matching command, else LAB_NONE. */
-static void check_commands(unsigned sent)
+static void check_controls(void)
 {
-    snapshot();
-    for (int i = 0; i < 7; ++i)
-        assert(lab_tap(radio_taps[i][0], radio_taps[i][1]) ==
-               (sent & 1u << i ? (enum LabAction)(LAB_SOURCE_FM + i) : LAB_NONE));
-    assert(!changed() && lab_volume() == 6); /* Requests only, never the phone volume. */
-}
-
-static void check_radio(void)
-{
-    enum { FM = 1, AUX = 2, USB = 4, STEPS = 24, DOWN = 32, UP = 64, ALL = FM | AUX | USB };
     LabControl control, other;
-    lab_reset();
-    lab_set_radio(&(RadioStation){94700, "TEST", "Texte RDS"});
-    lab_show_radio();
-    check_commands(0); /* Nothing confirmed yet. */
-    assert(!lab_set_audio(-1, -1, 0));
-    assert(lab_set_audio(0, 10, 0) == 1 && !lab_set_audio(0, 10, 0));
-    check_commands(AUX | USB | STEPS | DOWN | UP);
-    snapshot();
-    assert(lab_set_audio(0, 10, 1) && changed());
-    check_commands(0);
-    snapshot();
-    assert(lab_set_audio(0, 10, -1) && changed());
-    check_commands(AUX | USB | STEPS | DOWN | UP); /* Retry after a failure. */
-    lab_set_audio(1, 0, 0);
-    check_commands(FM | USB | UP);
-    lab_set_audio(2, 31, 0);
-    check_commands(FM | AUX | DOWN);
-    lab_set_audio(5, -1, 0);
-    check_commands(ALL);
-    lab_set_audio(9, 4, 0); /* No active route. */
-    check_commands(ALL | DOWN | UP);
-    lab_set_audio(-1, 4, 0);
-    check_commands(0);
-    lab_set_audio(10, 32, 0); /* Out of range reads as unavailable. */
-    assert(!lab_set_audio(-1, -1, 0));
-    lab_set_radio(&(RadioStation){0}); /* FM without a frequency, maybe AM. */
-    lab_set_audio(0, 10, 0);
-    check_commands(ALL | DOWN | UP);
-
-    assert(lab_control(5, &control) && !control.selected);
-    assert(lab_tap(306, 424) == LAB_SOURCE_FM); /* The radio may still be on AM. */
-    lab_set_radio(&(RadioStation){94700, "TEST", ""});
-    assert(lab_control(5, &control) && control.selected);
-
-    /* The tab and the Home tile ask for FM only when it is not the source. */
-    static const struct { int source, pending; enum LabAction sent; } opens[] = {
-        {-1, 0, LAB_NONE}, {0, 0, LAB_NONE}, {1, 0, LAB_SOURCE_FM},
-        {9, -1, LAB_SOURCE_FM}, {2, 1, LAB_NONE},
-    };
-    for (int i = 0; i < 5; ++i) {
-        lab_set_audio(opens[i].source, 10, opens[i].pending);
-        assert(!lab_tap(62, 424));
-        assert(lab_tap(306, 424) == opens[i].sent && lab_radio());
-        assert(!lab_tap(62, 424));
-        assert(lab_tap(208, 204) == opens[i].sent && lab_radio());
-    }
-
-    /* With a phone: no mute or phone volume here, and they stay on the other pages. */
-    lab_set_phone(LAB_PHONE_READY, 15, LAB_PLAYING);
-    lab_set_audio(0, 10, 0);
-    lab_set_radio(&(RadioStation){94700, "TEST", ""});
     int count = 0;
     while (lab_control(count, &control)) {
         LabRect a = control.bounds;
+        assert(count < 24 && control.label && control.label[0]);
         assert(a.x >= 0 && a.y >= 0 && a.x + a.width <= LAB_WIDTH && a.y + a.height <= LAB_HEIGHT);
+        assert(a.width >= 44 && a.height >= 44);
         for (int i = 0; i < count; ++i) {
-            lab_control(i, &other);
+            assert(lab_control(i, &other));
             LabRect b = other.bounds;
             assert(a.x + a.width <= b.x || b.x + b.width <= a.x ||
                    a.y + a.height <= b.y || b.y + b.height <= a.y);
         }
         ++count;
     }
-    assert(count == 13);
-    check_commands(AUX | USB | STEPS | DOWN | UP);
-    assert(!lab_tap(682, 424) && !lab_tap(588, 307) && lab_volume() == 5);
-    assert(!lab_set_audio(0, 10, 0)); /* Phone volume left the manager volume alone. */
+    assert(!lab_control(INT_MIN, &control) && !lab_control(INT_MAX, &control));
+    lab_draw(pixels);
 }
 
-static void check_show_radio(void)
+static void check_home(void)
 {
     lab_reset();
-    lab_set_radio(&(RadioStation){94700, "TEST", ""});
-    for (int page = 0; page < 4; ++page) {
-        assert(!lab_tap(118 + 188 * page, 424));
-        lab_show_radio();
-        assert(lab_radio() && lab_radio()->khz == 94700);
+    for (int status = LAB_NO_PHONE; status <= LAB_PHONE_ERROR; ++status) {
+        int live = status == LAB_PHONE_READY || status == LAB_PHONE_RETRY;
+        int ended = status == LAB_PHONE_ENDED || status == LAB_PHONE_INTERRUPTED;
+        enum LabAction expected = live ? LAB_RESUME_PHONE : ended ? LAB_RELAUNCH_PHONE : LAB_NONE;
+        lab_set_phone(status, 15, LAB_PLAYING);
+        check_controls();
+        assert(!strcmp(label(4), "Veille"));
+        assert(!strcmp(label(expected ? 6 : 5), "Radio FM"));
+        assert(!strcmp(label(7), expected ? "Android Auto" : ""));
+        tap(536, 46, expected, 0);
+        tap(592, 204, expected, 0);
+        tap(702, 199, expected, 0);
+        tap(588, 307, expected, 0);
+        assert(lab_volume() == 6);
+        tap(714, 46, LAB_NONE, 0);
+        assert(lab_standby());
+        check_controls();
+        tap(140, 180, LAB_NONE, 0);
+        assert(!lab_standby() && ui.page == HOME);
     }
+    tap(140, 180, LAB_NONE, 0);
+    assert(ui.page == RADIO);
+    lab_micom_event(0x70, 0);
+    assert(lab_standby() && !*label(0));
+    tap(140, 180, LAB_NONE, 0);
+    assert(lab_standby() && lab_key(7, 0).kind == LAB_NONE);
+    lab_micom_event(0x71, 0);
+    assert(!lab_standby());
 }
 
-static void check_lights(void)
+static void check_radio(void)
+{
+    lab_reset();
+    MicomAudio a = {.source = 0, .volume = 10, .station = {94700, "TEST", "Texte RDS"},
+                    .listed = -1, .preset = -1};
+    lab_show_radio();
+    lab_set_audio(&a, 0, 0);
+    tap(294, 117, LAB_NONE, 0);
+    tap(92, 337, LAB_NONE, 0);
+    tap(704, 337, LAB_NONE, 0);
+    assert(lab_set_audio(&a, 1, 0) && !lab_set_audio(&a, 1, 0));
+    check_controls();
+    snapshot();
+    tap(74, 117, LAB_NONE, 0);
+    tap(184, 117, LAB_SOURCE, SRC_AM);
+    tap(294, 117, LAB_SOURCE, SRC_AUX);
+    tap(404, 117, LAB_SOURCE, SRC_USB);
+    tap(92, 337, LAB_STEP, -1);
+    tap(431, 337, LAB_STEP, 1);
+    tap(200, 337, LAB_SEEK, -1);
+    tap(320, 337, LAB_SEEK, 1);
+    tap(585, 337, LAB_VOLUME, -1);
+    tap(704, 337, LAB_VOLUME, 1);
+    tap(690, 226, LAB_SILENCE, 10);
+    assert(!changed() && lab_volume() == 6);
+    assert(lab_set_audio(&a, 1, 1) && changed());
+    tap(184, 117, LAB_NONE, 0);
+    tap(92, 337, LAB_NONE, 0);
+    tap(704, 337, LAB_NONE, 0);
+    snapshot();
+    assert(lab_set_audio(&a, 1, -1) && changed());
+    tap(431, 337, LAB_STEP, 1);
+    a.volume = 0;
+    lab_set_audio(&a, 1, 0);
+    tap(690, 226, LAB_RESTORE, 10);
+    tap(585, 337, LAB_NONE, 0);
+    a.volume = 31;
+    lab_set_audio(&a, 1, 0);
+    tap(704, 337, LAB_NONE, 0);
+    for (int i = 1; i < 10; ++i) {
+        a.source = i;
+        lab_set_audio(&a, 1, 0);
+        tap(92, 337, LAB_NONE, 0);
+        tap(62, 424, LAB_NONE, 0);
+        tap(140, 180, LAB_SOURCE, SRC_FM);
+        tap(306, 424, LAB_SOURCE, SRC_FM);
+    }
+    a.source = 0;
+    a.band = 1;
+    a.station.khz = 900;
+    lab_set_audio(&a, 1, 0);
+    tap(306, 424, LAB_SOURCE, SRC_FM);
+    a.band = 0;
+    a.station.khz = 87600;
+    strcpy(a.name[2], "RIVAGE");
+    strcpy(a.name[47], "AURORE");
+    lab_set_audio(&a, 1, 0);
+    assert(lab_key(6, 0).kind == LAB_SEEK && lab_key(7, 0).value == -1);
+    assert(lab_key(3, 0).kind == LAB_SOURCE && lab_key(3, 0).value == SRC_AM);
+    tap(540, 112, LAB_NONE, 0);
+    assert(ui.page == PRESETS);
+    check_controls();
+    tap(80, 175, LAB_NONE, 0);
+    tap(650, 114, LAB_NONE, 0);
+    assert(ui.saving);
+    tap(650, 340, LAB_STORE, 11);
+    assert(!ui.saving && lab_key(6, 0).value == 2);
+    tap(480, 175, LAB_RECALL, 2);
+    assert(ui.page == RADIO);
+    assert(lab_key(5, 0).kind == LAB_NONE && ui.page == STATIONS);
+    check_controls();
+    tap(552, 112, LAB_SCAN, 0);
+    a.scanning = 1;
+    lab_set_audio(&a, 1, 0);
+    tap(552, 112, LAB_STOP_SCAN, 0);
+    a.scanning = 0;
+    lab_set_audio(&a, 1, 0);
+    for (int i = 0; i < 4; ++i)
+        tap(752, 110, LAB_NONE, 0);
+    assert(ui.scroll == 3);
+    tap(620, 340, LAB_RECALL, 47);
+    assert(ui.page == RADIO);
+}
+
+static void check_media(void)
+{
+    lab_reset();
+    tap(483, 424, LAB_NONE, 0);
+    for (unsigned mask = 0; mask < 16; ++mask) {
+        lab_set_phone(LAB_PHONE_READY, mask, LAB_PLAYING);
+        check_controls();
+        tap(92, 313, mask & 1 ? LAB_PREVIOUS : LAB_NONE, 0);
+        tap(231, 313, mask & 2 ? LAB_PLAY_PAUSE : LAB_NONE, 0);
+        tap(410, 313, mask & 4 ? LAB_NEXT : LAB_NONE, 0);
+        tap(400, 141, mask & 8 ? LAB_NAVIGATION : LAB_NONE, 0);
+        assert(lab_key(6, 0).kind == (mask & 4 ? LAB_NEXT : LAB_NONE));
+    }
+    tap(680, 184, LAB_NONE, 0);
+    assert(lab_volume() == 0);
+    tap(680, 184, LAB_NONE, 0);
+    assert(lab_volume() == 6);
+    tap(573, 287, LAB_NONE, 0);
+    assert(lab_volume() == 5);
+    assert(lab_key(7, 1).kind == LAB_PREVIOUS);
+    assert(lab_key(3, 1).kind == LAB_NONE);
+    MicomAudio radio = {.source = 0};
+    lab_set_audio(&radio, 1, 0);
+    assert(lab_key(6, 1).kind == LAB_NEXT);
+    lab_set_phone(LAB_PHONE_READY, 15, LAB_PAUSED);
+    assert(lab_key(6, 1).kind == LAB_SEEK && lab_key(7, 1).value == -1);
+    assert(lab_key(7, 0).kind == LAB_PREVIOUS);
+    lab_set_phone(LAB_PHONE_READY, 15, LAB_UNREPORTED);
+    assert(lab_key(7, 1).kind == LAB_SEEK);
+    lab_set_phone(LAB_PHONE_UNPLUGGED, 0, LAB_UNREPORTED);
+    lab_set_player(LAB_USB_READY);
+    check_controls();
+    tap(60, 300, LAB_PLAY_AVI, 0);
+    tap(720, 300, LAB_NONE, 0);
+    tap(60, 300, LAB_PLAY_MKV, 0);
+}
+
+static void check_settings(void)
 {
     lab_reset();
     assert(!lab_set_lights(-1) && lab_night());
-    assert(!lab_tap(682, 424)); /* Affichage. */
-    assert(!strcmp(label(7), "Nuit") && !strcmp(label(8), "Jour"));
-
-    assert(lab_set_lights(1) == 1 && lab_night()); /* First known state counts. */
-    assert(lab_set_lights(1) == 0 && lab_set_lights(-1) == 0);
-    assert(!strcmp(label(7), "") && !lab_tap(250, 307) && lab_night()); /* No manual override. */
-    snapshot();
-    assert(lab_set_lights(0) == 1 && !lab_night() && changed());
-
-    assert(!lab_tap(62, 424));
-    snapshot();
-    assert(lab_set_lights(1) == 1 && changed());
-
-    lab_reset();
-    assert(lab_set_lights(0) == 1 && !lab_night());
+    assert(lab_set_lights(1) && !lab_set_lights(1) && lab_night());
+    assert(lab_set_lights(0) && !lab_night());
+    MicomAudio a = {.setting = {0, 128, 128, 128, 128, 128, 1, 0, 1}};
+    lab_set_audio(&a, 1, 0);
+    lab_set_phone(LAB_PHONE_READY, 15, LAB_PLAYING);
+    for (int i = 0; i < 8; ++i) {
+        tap(680, 424, LAB_NONE, 0);
+        check_controls();
+        tap(113 + i % 4 * 191, 159 + i / 4 * 150, LAB_NONE, 0);
+        assert(ui.page == (enum Page)(SOUND + i));
+        check_controls();
+        if (ui.page == SOUND) {
+            tap(712, 178, LAB_MORE, FADER);
+            tap(488, 342, LAB_NONE, 0);
+        } else if (ui.page == OPTIONS) {
+            tap(660, 178, LAB_LESS, RDS);
+            tap(660, 260, LAB_MORE, TRAFFIC);
+        } else if (ui.page == APPEARANCE) {
+            tap(658, 203, LAB_NONE, 0);
+            assert(lab_night());
+            tap(146, 203, LAB_NONE, 0);
+            assert(!lab_night());
+        } else if (ui.page == CLOCK) {
+            char clock[9];
+            lab_set_clock(23, 59);
+            tap(700, 342, LAB_NONE, 0);
+            clock_label(clock);
+            assert(!strcmp(clock, "00:00"));
+            tap(700, 178, LAB_NONE, 0);
+            clock_label(clock);
+            assert(!strcmp(clock, "12:00 AM"));
+        } else if (ui.page == SYSTEM)
+            tap(676, 112, LAB_QUIT, 0);
+    }
 }
 
 static void check_notification(void)
@@ -226,9 +291,9 @@ static void check_notification(void)
 int main(void)
 {
     check_home();
-    check_show_radio();
+    check_media();
     check_radio();
-    check_lights();
+    check_settings();
     check_notification();
     return 0;
 }

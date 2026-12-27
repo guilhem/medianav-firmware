@@ -16,11 +16,11 @@ git -C build/wince-sdk checkout --detach 1696452417a0cf06e7e84e0819863e31e58b386
 
 ## Prepare the external projects
 
-The [RT build](../projection/rt.mk) checks the WinCE port and receiver revisions. The audio patch applies to a build copy of the Media Nav Android Auto source.
+The [RT build](../projection/rt.mk) checks both the WinCE port and its core submodule (`1a62ff5488b391d9b144a935cf03b9ca0e94a8d7`). The audio patch applies to a build copy of the Media Nav Android Auto source.
 
 ```sh
 git clone https://github.com/guilhem/rt-androidauto-wince.git build/rt-androidauto-wince
-git -C build/rt-androidauto-wince checkout --detach f74a1aa1eecc63dd8ccae6c6a5e230302f898ce6
+git -C build/rt-androidauto-wince checkout --detach fba334d802f0f8a504d05fd5dec05c40bc4d9ff2
 git -C build/rt-androidauto-wince submodule update --init core
 
 git clone https://github.com/EllieCZSK/medianav-android-auto.git build/medianav-android-auto
@@ -42,23 +42,22 @@ make -j4 overlay
 (cd out && sha256sum -c SHA256SUMS)
 ```
 
-The MIPS build writes `build/rt/AppMain.exe` and `build/rt/rtaausb.dll`. The overlay copies them into `out/Storage Card/System/` as `AppMain.exe` and `aausb.dll`, the name expected by the startup code. The checksum file lists only those two outputs.
+The MIPS dashboard and the USB driver should both report `OK`. The overlay contains `AppMain.exe` and `aausb.dll` in `out/Storage Card/System/`. The QEMU tests supply the local identity and simulated phone pin.
 
 ## Boot in QEMU
 
-Only this integration check uses [MediaNav Lab](https://github.com/guilhem/medianav-lab/tree/0267e7dd583c1326ccf948bd272f1a7b927cbef1). Use a checkout at that revision, Python 3.10+, OpenSSL, x264, mtools, sfdisk and the [private 9.1.3 fixture](https://github.com/guilhem/medianav-lab/blob/0267e7dd583c1326ccf948bd272f1a7b927cbef1/docs/appmain.md#reproduce-the-boot). Set `IMAGE` to the local CE kernel and `SIM` to the private simulator directory. Use absolute paths. For the standard private workspace layout, run
+Use [MediaNav Lab at d18eb22](https://github.com/guilhem/medianav-lab/tree/d18eb222362c53f45b276e1f396d5074ec3af4ac) and its [private 9.1.3 fixture](https://github.com/guilhem/medianav-lab/blob/d18eb222362c53f45b276e1f396d5074ec3af4ac/docs/appmain.md#reproduce-the-boot). The host needs Python 3.10+, OpenSSL, x264, FFmpeg with MP3 and WMA encoding, mtools and sfdisk. Set `IMAGE` to the local CE kernel and `SIM` to the private simulator directory. Use absolute paths. For the standard private workspace layout, run
 
 ```sh
 make test-appmain LAB=../medianav-lab \
     IMAGE="$PWD/../medianav-lab/private/NK.bin" SIM="$PWD/../../work/micom/sim"
 ```
 
-The [test adapter](../tests/emulator.py) points the lab scenario at this repository's build directory. It stages the manager, temporary credentials and the firmware binaries on a disposable disk. It boots twice with the same binaries. Look for `PASS: AppMain boot` on both runs and these additional results from the [audio scenario](audio.md).
+[The test adapter](../tests/emulator.py) stages the original manager, the dashboard and temporary credentials on disposable disks. No physical car, hardware USB port or Google-issued phone certificate is involved.
 
-1. `PASS: audio commands disabled without the QEMU marker` verifies that the standard overlay stays read-only.
-2. `PASS: manager sources, volume, FM steps and late tuner completion` verifies control on a new guest disk with the test marker and a simulated tuner.
+The first projection boot checks that audio commands stay disabled. A separate boot enables [manager controls](audio.md) with a fixture-only marker and checks the simulated tuner and USB playback.
 
-A successful Make exit also verifies both overlay files against the binaries used by QEMU. Inspect `build/appmain-*.ppm` and `build/audio-*.ppm` for screenshots. No physical car or phone is involved.
+Look for `PASS: AppMain boot` on both runs and a successful Make exit. Make compares both overlay files against their inputs. Inspect `build/appmain-*.ppm`, `build/audio-*.ppm` and `build/feature-*.ppm` for screenshots.
 
 ## Component licenses
 

@@ -3,6 +3,7 @@
 
 #include "dashboard.h"
 #include "micom_radio.h"
+#include "local_audio.h"
 #include <string.h>
 enum { RADIO_TIMER = 4 };
 #include "projection_wince.h"
@@ -100,39 +101,107 @@ static const wchar_t player[] = L"\\Storage Card\\System\\SnurkPlayer.exe";
 static Handle window, memory_dc, child;
 static unsigned short *pixels;
 
-static int poll_radio(enum LabAction action)
+static int camera, projected;
+static const LabRequest idle = {0};
+static LabRequest usb_pending;
+static int usb_busy;
+
+typedef struct {
+    unsigned short year, month, weekday, day, hour, minute, second, millis;
+} LocalTime;
+IMPORT void GetLocalTime(LocalTime *);
+IMPORT int IsWindowVisible(Handle);
+IMPORT Handle GetForegroundWindow(void);
+
+static int update_clock(void)
 {
-    const RadioStation *last = lab_radio();
-    RadioStation station = {0};
-    int flags, changed = 0;
-    MicomAudio audio;
-    enum MicomResult result = micom_radio_read(&station, &flags, &audio);
-    static int previous = -1;
-    if (flags >= 0 && flags != previous) {
-        previous = flags;
-        changed = lab_set_lights(!!(flags & MICOM_LIGHTS));
-        NKDbgPrintfW(L"LAB AppMain lights=%d ignition=%d\n", !!(flags & MICOM_LIGHTS),
-                     !!(flags & MICOM_IGNITION));
-        if (changed && window)
-            projection_night(lab_night());
+    LocalTime now;
+    GetLocalTime(&now);
+    return lab_set_clock(now.hour, now.minute);
+}
+
+static int camera_active(void)
+{
+    static int last_visible = -1;
+    Handle rvc = FindWindowW(L"RVC WND", NULL);
+    int visible = rvc && IsWindowVisible(rvc);
+    if (visible != last_visible) {
+        last_visible = visible;
+        NKDbgPrintfW(L"LAB AppMain camera visible=%d foreground=%d\n", visible,
+                     rvc && rvc == GetForegroundWindow());
     }
-    if (result == MICOM_RETRY)
-        return changed;
-    /* After projection, select FM only if the manager still has no source. */
-    static int on_radio;
-    if (last && !on_radio && action == LAB_NONE && audio.source == 9)
-        action = LAB_SOURCE_FM;
-    on_radio = last != NULL;
-    changed |= micom_control(action, audio);
-    if (!last) {
-        lab_set_radio(&station); /* The Home tile also needs the current band. */
-        return changed;
+    int changed = visible != camera;
+    camera = visible;
+    return changed;
+}
+
+static int usb_update(void)
+{
+    static int resume;
+    /* DirectShow can dispatch a timer while it opens or closes a graph. */
+    if (usb_busy)
+        return 0;
+    usb_busy = 1;
+    enum UsbRoute route = lab_usb_route();
+    /* Preserve position across standby and source changes, including manual pause. */
+    if (route == USB_ABSENT)
+        resume = 0;
+    else if (route != USB_ROUTED && local_audio_status()->state == LOCAL_PLAYING) {
+        local_audio_toggle();
+        resume = local_audio_status()->state == LOCAL_PAUSED;
     }
-    if (station.khz == last->khz && !memcmp(station.ps, last->ps, sizeof station.ps) &&
-        !memcmp(station.text, last->text, sizeof station.text))
-        return changed;
-    lab_set_radio(&station);
+    if (usb_pending.kind && (route != USB_PENDING || usb_pending.kind == LAB_USB_STOP)) {
+        LabRequest request = usb_pending;
+        usb_pending = idle;
+        resume = 0;
+        if (request.kind == LAB_USB_STOP)
+            local_audio_stop();
+        else if (request.kind == LAB_USB_SCAN)
+            local_audio_scan();
+        else if (route == USB_ROUTED && !camera && !child) {
+            switch (request.kind) {
+            case LAB_USB_TOGGLE: local_audio_toggle(); break;
+            case LAB_USB_SKIP: local_audio_skip(request.value); break;
+            case LAB_USB_TRACK: local_audio_play(request.value); break;
+            default: break;
+            }
+        }
+    } else if (resume && route == USB_ROUTED && !camera && !child) {
+        resume = 0;
+        if (local_audio_status()->state == LOCAL_PAUSED)
+            local_audio_toggle();
+    }
+    int changed = local_audio_tick(route != USB_ABSENT);
+    usb_busy = 0;
+    if (!changed)
+        return 0;
+    const LocalAudioStatus *s = local_audio_status();
+    lab_set_usb(s, local_audio_title);
+    NKDbgPrintfW(L"LAB AppMain USB tracks=%d track=%d state=%d error=%d repeat=%d shuffle=%d second=%u\n",
+                 s->count, s->track, s->state, s->error, s->repeat, s->shuffle, s->elapsed_ms / 1000);
     return 1;
+}
+
+static void refresh(void)
+{
+    if (!window)
+        return;
+    projected = projection_draw(pixels, camera || lab_standby());
+    usb_update();
+    if (camera)
+        return;
+    if (!projected || lab_standby())
+        lab_draw(pixels);
+    InvalidateRect(window, NULL, 0);
+}
+
+static int poll_radio(LabRequest request)
+{
+    int night = lab_night();
+    int changed = micom_poll(request);
+    if (window && night != lab_night())
+        projection_night(lab_night());
+    return changed;
 }
 
 static int is_file(const wchar_t *path)
@@ -162,17 +231,57 @@ static enum LabPlayer play(Handle hwnd, enum LabAction action)
     return LAB_USB_READY;
 }
 
+static void dispatch(Handle hwnd, LabRequest request)
+{
+    switch (request.kind) {
+    case LAB_USB_TOGGLE:
+    case LAB_USB_SKIP:
+    case LAB_USB_TRACK:
+        usb_pending = request;
+        if (lab_usb_route() == USB_SELECT)
+            request = (LabRequest){LAB_SOURCE, SRC_USB};
+        break;
+    case LAB_PLAY_AVI:
+    case LAB_PLAY_MKV:
+        if (usb_busy)
+            return;
+        usb_pending = (LabRequest){LAB_USB_STOP, 0};
+        usb_update();
+        break;
+    case LAB_USB_STOP:
+    case LAB_USB_SCAN:
+        usb_pending = request;
+        break;
+    case LAB_USB_REPEAT: local_audio_set_repeat(request.value); break;
+    case LAB_USB_SHUFFLE: local_audio_set_shuffle(request.value); break;
+    default: break;
+    }
+    poll_radio(request);
+    if (request.kind >= LAB_RELAUNCH_PHONE && request.kind <= LAB_NAVIGATION)
+        projection_action(request.kind);
+    if (request.kind == LAB_QUIT) {
+        DestroyWindow(hwnd);
+        return;
+    }
+    if (!child && (request.kind == LAB_PLAY_AVI || request.kind == LAB_PLAY_MKV))
+        lab_set_player(play(hwnd, request.kind));
+    refresh();
+}
+
 static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lparam)
 {
     switch (message) {
     case 0x8064:
         NKDbgPrintfW(L"LAB AppMain 0x8064 w=%08X l=%08X\n", wparam, (unsigned)lparam);
         if ((wparam & 0xffff) == 0x0300) {
-            lab_micom_event(wparam >> 16, (unsigned)lparam);
-            if (window && !projection_draw(pixels)) {
-                lab_draw(pixels);
-                InvalidateRect(hwnd, NULL, 0);
-            }
+            unsigned code = wparam >> 16;
+            lab_micom_event(code, (unsigned)lparam);
+            if (code == 0x6f && (unsigned)lparam <= 1)
+                camera = lparam;
+            if (code == 0x75 && window && !camera)
+                dispatch(hwnd, lab_key((unsigned)lparam, projected));
+            else
+                refresh();
         }
         return 0;
     case WM_PAINT: {
@@ -187,9 +296,7 @@ static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lpa
     case WM_ERASEBKGND:
         return 1;
     case LAB_FRAME:
-        if (!projection_draw(pixels))
-            lab_draw(pixels);
-        InvalidateRect(hwnd, NULL, 0);
+        refresh();
         return 0;
     case WM_LBUTTONUP:
     case WM_MOUSEMOVE:
@@ -201,37 +308,31 @@ static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lpa
                 return 0;
             int touch = message == WM_LBUTTONDOWN ? AA_TOUCH_DOWN :
                         message == WM_LBUTTONUP ? AA_TOUCH_UP : AA_TOUCH_MOVE;
-            if (projection_touch(touch, x, y) || message != WM_LBUTTONDOWN)
+            if (camera || (!lab_standby() && projection_touch(touch, x, y)) || message != WM_LBUTTONDOWN)
                 return 0;
             int night = lab_night(), volume = lab_volume();
-            enum LabAction action = lab_tap(x, y);
-            poll_radio(action);
+            LabRequest request = lab_tap(x, y);
             if (lab_night() != night)
                 projection_night(lab_night());
             if (lab_volume() != volume)
                 projection_volume();
-            if (action >= LAB_RELAUNCH_PHONE && action <= LAB_NAVIGATION)
-                projection_action(action);
-            if (action == LAB_QUIT) {
-                DestroyWindow(hwnd);
-                return 0;
-            }
-            if (!child && (action == LAB_PLAY_AVI || action == LAB_PLAY_MKV))
-                lab_set_player(play(hwnd, action));
-            lab_draw(pixels);
-            InvalidateRect(hwnd, NULL, 0);
+            dispatch(hwnd, request);
         }
         return 0;
     }
     case WM_TIMER:
-        if (wparam == RADIO_TIMER && poll_radio(LAB_NONE)) {
-            if (projection_draw(pixels))
-                return 0;
-            lab_draw(pixels);
-            InvalidateRect(hwnd, NULL, 0);
+        if (wparam == RADIO_TIMER) {
+            static unsigned ticks;
+            int changed = (ticks++ & 1) ? 0 : camera_active() | poll_radio(idle);
+            changed |= usb_update();
+            if (changed)
+                refresh();
         }
-        if (wparam == PROJECTION_TIMER)
+        if (wparam == PROJECTION_TIMER) {
             projection_tick();
+            if (update_clock() | bluetooth_poll())
+                refresh();
+        }
         if (wparam == PLAYER_TIMER && child) {
             unsigned status;
             if (!GetExitCodeProcess(child, &status))
@@ -243,8 +344,7 @@ static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lpa
             child = NULL;
             NKDbgPrintfW(L"LAB PLAYER EXIT %u\n", status);
             lab_set_player(status ? LAB_PLAYER_ERROR : LAB_USB_READY);
-            lab_draw(pixels);
-            InvalidateRect(hwnd, NULL, 0);
+            refresh();
         }
         return 0;
     case WM_KEYDOWN:
@@ -298,8 +398,9 @@ int WinMain(Handle instance, Handle previous, wchar_t *command, int show)
         goto cleanup;
     pixels = bits;
     lab_reset();
-    lab_set_radio(&(RadioStation){0});
-    poll_radio(LAB_NONE);
+    update_clock();
+    camera_active();
+    poll_radio(idle);
     lab_set_phone(LAB_PHONE_UNPLUGGED, 0, LAB_UNREPORTED);
     if (is_file(player))
         lab_set_player(LAB_USB_READY);
@@ -322,7 +423,7 @@ int WinMain(Handle instance, Handle previous, wchar_t *command, int show)
     NKDbgPrintfW(L"LAB AppMain manager=%d camera=%d\n",
                   !!FindWindowW(L"MGRMCM", NULL), !!FindWindowW(L"RVC WND", NULL));
     NKDbgPrintfW(L"LAB AppMain window ready\n");
-    if (!SetTimer(window, RADIO_TIMER, 200, NULL)) {
+    if (!SetTimer(window, RADIO_TIMER, 100, NULL)) {
         DestroyWindow(window);
         goto cleanup;
     }
@@ -331,6 +432,7 @@ int WinMain(Handle instance, Handle previous, wchar_t *command, int show)
         DestroyWindow(window);
         goto cleanup;
     }
+    micom_ready();
     while ((status = GetMessageW(&msg, NULL, 0, 0)) > 0)
         DispatchMessageW(&msg);
     if (!status)
@@ -339,6 +441,7 @@ int WinMain(Handle instance, Handle previous, wchar_t *command, int show)
         DestroyWindow(window);
 
 cleanup:
+    local_audio_stop();
     if (previous_bitmap)
         SelectObject(memory_dc, previous_bitmap);
     DeleteDC(memory_dc);
