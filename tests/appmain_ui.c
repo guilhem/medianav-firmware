@@ -66,9 +66,96 @@ static void check_home(void)
     assert(!lab_control(INT_MIN, &control) && !lab_control(INT_MAX, &control));
 
     lab_set_phone(LAB_PHONE_UNPLUGGED, 0, LAB_UNREPORTED);
-    assert(lab_tap(208, 204) == LAB_NONE && lab_radio()); /* Radio tile. */
-    assert(!lab_control(7, &control)); /* The tuner is read-only. */
+    assert(lab_tap(208, 204) == LAB_NONE && lab_radio()); /* Radio tile, audio unavailable. */
+    assert(lab_control(11, &control) && !lab_control(12, &control)); /* Nav, Quit, 7 radio controls. */
     assert(lab_tap(62, 424) == LAB_NONE && !lab_radio()); /* Native Accueil. */
+}
+
+static const int radio_taps[7][2] = {
+    {145, 124}, {400, 124}, {655, 124}, {146, 337}, {375, 337}, {585, 337}, {704, 337},
+};
+
+/* Taps every radio control: bit i of sent expects the matching command, else LAB_NONE. */
+static void check_commands(unsigned sent)
+{
+    snapshot();
+    for (int i = 0; i < 7; ++i)
+        assert(lab_tap(radio_taps[i][0], radio_taps[i][1]) ==
+               (sent & 1u << i ? (enum LabAction)(LAB_SOURCE_FM + i) : LAB_NONE));
+    assert(!changed() && lab_volume() == 6); /* Requests only, never the phone volume. */
+}
+
+static void check_radio(void)
+{
+    enum { FM = 1, AUX = 2, USB = 4, STEPS = 24, DOWN = 32, UP = 64, ALL = FM | AUX | USB };
+    LabControl control, other;
+    lab_reset();
+    lab_set_radio(&(RadioStation){94700, "TEST", "Texte RDS"});
+    lab_show_radio();
+    check_commands(0); /* Nothing confirmed yet. */
+    assert(!lab_set_audio(-1, -1, 0));
+    assert(lab_set_audio(0, 10, 0) == 1 && !lab_set_audio(0, 10, 0));
+    check_commands(AUX | USB | STEPS | DOWN | UP);
+    snapshot();
+    assert(lab_set_audio(0, 10, 1) && changed());
+    check_commands(0);
+    snapshot();
+    assert(lab_set_audio(0, 10, -1) && changed());
+    check_commands(AUX | USB | STEPS | DOWN | UP); /* Retry after a failure. */
+    lab_set_audio(1, 0, 0);
+    check_commands(FM | USB | UP);
+    lab_set_audio(2, 31, 0);
+    check_commands(FM | AUX | DOWN);
+    lab_set_audio(5, -1, 0);
+    check_commands(ALL);
+    lab_set_audio(9, 4, 0); /* No active route. */
+    check_commands(ALL | DOWN | UP);
+    lab_set_audio(-1, 4, 0);
+    check_commands(0);
+    lab_set_audio(10, 32, 0); /* Out of range reads as unavailable. */
+    assert(!lab_set_audio(-1, -1, 0));
+    lab_set_radio(&(RadioStation){0}); /* FM without a frequency, maybe AM. */
+    lab_set_audio(0, 10, 0);
+    check_commands(ALL | DOWN | UP);
+
+    assert(lab_control(5, &control) && !control.selected);
+    assert(lab_tap(306, 424) == LAB_SOURCE_FM); /* The radio may still be on AM. */
+    lab_set_radio(&(RadioStation){94700, "TEST", ""});
+    assert(lab_control(5, &control) && control.selected);
+
+    /* The tab and the Home tile ask for FM only when it is not the source. */
+    static const struct { int source, pending; enum LabAction sent; } opens[] = {
+        {-1, 0, LAB_NONE}, {0, 0, LAB_NONE}, {1, 0, LAB_SOURCE_FM},
+        {9, -1, LAB_SOURCE_FM}, {2, 1, LAB_NONE},
+    };
+    for (int i = 0; i < 5; ++i) {
+        lab_set_audio(opens[i].source, 10, opens[i].pending);
+        assert(!lab_tap(62, 424));
+        assert(lab_tap(306, 424) == opens[i].sent && lab_radio());
+        assert(!lab_tap(62, 424));
+        assert(lab_tap(208, 204) == opens[i].sent && lab_radio());
+    }
+
+    /* With a phone: no mute or phone volume here, and they stay on the other pages. */
+    lab_set_phone(LAB_PHONE_READY, 15, LAB_PLAYING);
+    lab_set_audio(0, 10, 0);
+    lab_set_radio(&(RadioStation){94700, "TEST", ""});
+    int count = 0;
+    while (lab_control(count, &control)) {
+        LabRect a = control.bounds;
+        assert(a.x >= 0 && a.y >= 0 && a.x + a.width <= LAB_WIDTH && a.y + a.height <= LAB_HEIGHT);
+        for (int i = 0; i < count; ++i) {
+            lab_control(i, &other);
+            LabRect b = other.bounds;
+            assert(a.x + a.width <= b.x || b.x + b.width <= a.x ||
+                   a.y + a.height <= b.y || b.y + b.height <= a.y);
+        }
+        ++count;
+    }
+    assert(count == 13);
+    check_commands(AUX | USB | STEPS | DOWN | UP);
+    assert(!lab_tap(682, 424) && !lab_tap(588, 307) && lab_volume() == 5);
+    assert(!lab_set_audio(0, 10, 0)); /* Phone volume left the manager volume alone. */
 }
 
 static void check_show_radio(void)
@@ -140,6 +227,7 @@ int main(void)
 {
     check_home();
     check_show_radio();
+    check_radio();
     check_lights();
     check_notification();
     return 0;

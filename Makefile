@@ -30,7 +30,7 @@ build:
 	mkdir -p $@
 
 build/appmain-ui-test: $(APP) $(HEADERS) tests/appmain_ui.c
-build/radio-test: radio/micom.c radio/micom.h radio/radio.h radio/radio.c tests/radio.c
+build/radio-test: app/audio.c app/audio.h app/dashboard.h radio/micom.c radio/micom.h radio/radio.h radio/radio.c tests/radio.c
 build/rgb565-test: projection/rgb565.c projection/rgb565.h tests/rgb565.c
 build/appmain-ui-test build/radio-test build/rgb565-test: Makefile | build
 	$(CC) $(CFLAGS_APP) -Iprojection $(filter %.c,$^) -o $@
@@ -68,7 +68,7 @@ include projection/rt.mk
 
 wince-appmain: build/rt/AppMain.exe build/rt/rtaausb.dll
 
-build/rt/AppMain.exe: Makefile build/libcoredll.a radio/micom.c radio/micom.h platform/wince/micom_radio.c \
+build/rt/AppMain.exe: Makefile build/libcoredll.a app/audio.c app/audio.h radio/micom.c radio/micom.h platform/wince/micom_radio.c \
                       $(wildcard platform/wince/*.h platform/wince/include/*.h platform/wince/compat/*.h) \
                       build/libdriver.a $(APP) $(HEADERS) platform/wince/main.c platform/wince/projection_wince.c \
                       $(AA)/platform/wince/wait.c $(AA)/platform/wince/wait.h \

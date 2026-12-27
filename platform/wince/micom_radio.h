@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #pragma once
-#include "micom.h"
+#include "audio.h"
 
-/* Poll on the window thread. Never retain a handle to the producer's mapping. */
-enum MicomResult micom_radio_read(RadioStation *out, int *flags);
+/* Poll and dispatch only from the CE window thread. */
+enum MicomResult micom_radio_read(RadioStation *out, int *flags, MicomAudio *audio);
+int micom_control(enum LabAction action, MicomAudio audio);

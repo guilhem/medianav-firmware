@@ -41,6 +41,22 @@ static void decode_field(char *dst, const unsigned char *src, unsigned length, u
     *dst = 0;
 }
 
+int micom_audio(MicomAudio *out, const volatile unsigned char *map, unsigned size)
+{
+    enum { SOURCE = 0xaec, VOLUME = 0xaee };
+    *out = (MicomAudio){.source = -1, .volume = -1};
+    if (!map || size != MICOM_SIZE)
+        return 0;
+    unsigned source = map[SOURCE], volume = map[VOLUME], band = map[BAND];
+    if (source != map[SOURCE] || volume != map[VOLUME] || band != map[BAND] ||
+        source > 9 || band > 1)
+        return 0;
+    out->source = source;
+    out->volume = volume <= 31 ? (int)volume : -1;
+    out->band = band;
+    return 1;
+}
+
 int micom_flags(const volatile unsigned char *map, unsigned size)
 {
     if (!map || size != MICOM_SIZE)

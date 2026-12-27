@@ -6,7 +6,7 @@ This repository contains the Windows CE dashboard sources for Media Nav Evolutio
 
 ![The French dashboard running in QEMU with FM radio, Android Auto, 22 degrees Celsius and the automatic night theme](docs/dashboard.png)
 
-With the simulated phone, connecting USB starts projection. Disconnecting returns to the FM screen. The dashboard follows the headlights and forwards day and night changes to the phone. FM and RDS are read-only.
+With the simulated phone, connecting USB starts projection. Disconnecting returns to the Radio screen. The dashboard follows the headlights and forwards day and night changes to the phone.
 
 ## Test the sources on Linux
 
@@ -30,6 +30,14 @@ make -j4 overlay
 ```
 
 Both files under `out/Storage Card/System/` should report `OK`. The [optional QEMU check](docs/build.md#boot-in-qemu) exercises these binaries with the private simulator and a separate MediaNav Lab checkout.
+
+## Try the radio in QEMU
+
+The second [QEMU boot](docs/build.md#boot-in-qemu) opens **Radio**, taps **FM**, **AUX** and **USB**, changes the head unit volume and tunes FM in 50 kHz steps. The first boot checks that the default overlay keeps these controls disabled.
+
+![The Radio screen in QEMU showing FM at 87.65 MHz and volume 15 of 31](docs/radio.png)
+
+The dashboard displays [the values reported by MicomManager](docs/audio.md). RDS stays read-only. USB selects the manager's media input. Android Auto keeps its own volume control. The emulator checks manager state and simulated tuning without testing speaker output.
 
 ## Work on the firmware
 

@@ -100,12 +100,13 @@ static const wchar_t player[] = L"\\Storage Card\\System\\SnurkPlayer.exe";
 static Handle window, memory_dc, child;
 static unsigned short *pixels;
 
-static int poll_radio(void)
+static int poll_radio(enum LabAction action)
 {
     const RadioStation *last = lab_radio();
     RadioStation station = {0};
     int flags, changed = 0;
-    enum MicomResult result = micom_radio_read(&station, &flags);
+    MicomAudio audio;
+    enum MicomResult result = micom_radio_read(&station, &flags, &audio);
     static int previous = -1;
     if (flags >= 0 && flags != previous) {
         previous = flags;
@@ -115,8 +116,18 @@ static int poll_radio(void)
         if (changed && window)
             projection_night(lab_night());
     }
-    if (!last || result == MICOM_RETRY)
+    if (result == MICOM_RETRY)
         return changed;
+    /* After projection, select FM only if the manager still has no source. */
+    static int on_radio;
+    if (last && !on_radio && action == LAB_NONE && audio.source == 9)
+        action = LAB_SOURCE_FM;
+    on_radio = last != NULL;
+    changed |= micom_control(action, audio);
+    if (!last) {
+        lab_set_radio(&station); /* The Home tile also needs the current band. */
+        return changed;
+    }
     if (station.khz == last->khz && !memcmp(station.ps, last->ps, sizeof station.ps) &&
         !memcmp(station.text, last->text, sizeof station.text))
         return changed;
@@ -194,7 +205,7 @@ static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lpa
                 return 0;
             int night = lab_night(), volume = lab_volume();
             enum LabAction action = lab_tap(x, y);
-            poll_radio();
+            poll_radio(action);
             if (lab_night() != night)
                 projection_night(lab_night());
             if (lab_volume() != volume)
@@ -213,7 +224,7 @@ static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lpa
         return 0;
     }
     case WM_TIMER:
-        if (wparam == RADIO_TIMER && poll_radio()) {
+        if (wparam == RADIO_TIMER && poll_radio(LAB_NONE)) {
             if (projection_draw(pixels))
                 return 0;
             lab_draw(pixels);
@@ -288,7 +299,7 @@ int WinMain(Handle instance, Handle previous, wchar_t *command, int show)
     pixels = bits;
     lab_reset();
     lab_set_radio(&(RadioStation){0});
-    poll_radio();
+    poll_radio(LAB_NONE);
     lab_set_phone(LAB_PHONE_UNPLUGGED, 0, LAB_UNREPORTED);
     if (is_file(player))
         lab_set_player(LAB_USB_READY);
@@ -311,7 +322,7 @@ int WinMain(Handle instance, Handle previous, wchar_t *command, int show)
     NKDbgPrintfW(L"LAB AppMain manager=%d camera=%d\n",
                   !!FindWindowW(L"MGRMCM", NULL), !!FindWindowW(L"RVC WND", NULL));
     NKDbgPrintfW(L"LAB AppMain window ready\n");
-    if (!SetTimer(window, RADIO_TIMER, 500, NULL)) {
+    if (!SetTimer(window, RADIO_TIMER, 200, NULL)) {
         DestroyWindow(window);
         goto cleanup;
     }

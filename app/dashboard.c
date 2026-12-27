@@ -8,6 +8,8 @@ enum Action {
 };
 enum Icon { HOUSE, RECEIVER, PLAYER, SUN, SPEAKER, PAUSE, RIGHT, MARK };
 enum { MEDIA_KEYS = 7, NAVIGATION_KEY = 8 };
+/* Radio page controls: three sources, two frequency steps, two volume steps. */
+enum { SOURCES = 3, STEP_DOWN = SOURCES, STEP_UP, QUIETER, LOUDER, RADIO_CONTROLS, VOLUME_MAX = 31 };
 
 typedef struct {
     Color base, surface, raised, edge, ink, low, accent, tint, on_accent, caution;
@@ -57,6 +59,7 @@ static struct {
     Radio radio;
     int volume, unmuted, playing, daylight, mkv;
     int lights; /* 0 while unknown, then 1 + on. */
+    int source, level, pending; /* Manager audio, as last confirmed. */
     struct {
         int seen;
         unsigned code, value, temperature;
@@ -76,6 +79,8 @@ void lab_reset(void)
     lab_set_phone(LAB_NO_PHONE, 0, LAB_UNREPORTED);
     state.gps = LAB_GPS_OFF;
     state.mkv = 0;
+    state.source = state.level = -1;
+    state.pending = 0;
     state.lights = state.micom.seen = state.micom.has_temperature = 0;
 }
 
@@ -102,6 +107,22 @@ int lab_set_lights(int on)
 void lab_show_radio(void)
 {
     state.page = RADIO;
+}
+
+int lab_set_audio(int source, int volume, int pending)
+{
+    if (source < -1 || source > 9)
+        source = -1;
+    if (volume < 0 || volume > VOLUME_MAX)
+        volume = -1;
+    if (pending != 0 && pending != 1)
+        pending = -1;
+    if (state.source == source && state.level == volume && state.pending == pending)
+        return 0;
+    state.source = source;
+    state.level = volume;
+    state.pending = pending;
+    return 1;
 }
 
 void lab_set_player(enum LabPlayer player)
@@ -171,6 +192,33 @@ static int media_slot(int index)
     return -1;
 }
 
+/* The command a radio control would send now, LAB_NONE if redundant or impossible. */
+static enum LabAction radio_command(int control)
+{
+    int tuned = radio_current(&state.radio)->khz != 0;
+    if (state.source < 0 || state.pending == 1)
+        return LAB_NONE;
+    if (control < SOURCES) {
+        /* FM without a frequency may be on another band: asking for FM again is useful. */
+        if (state.source == control && (control || tuned))
+            return LAB_NONE;
+        return (enum LabAction)(LAB_SOURCE_FM + control);
+    }
+    if (control <= STEP_UP && (state.source || !tuned))
+        return LAB_NONE;
+    if ((control == QUIETER && state.level <= 0) ||
+        (control == LOUDER && (state.level < 0 || state.level >= VOLUME_MAX)))
+        return LAB_NONE;
+    return (enum LabAction)(LAB_SOURCE_FM + control);
+}
+
+/* Opening the radio page also asks for FM, unless it is already the source. */
+static enum LabAction open_radio(void)
+{
+    state.page = RADIO;
+    return radio_command(0);
+}
+
 int lab_volume(void)
 {
     return state.volume;
@@ -221,12 +269,23 @@ static int find_control(int index, LabControl *control)
                 return 0;
             *control = (LabControl){{46, 276, 175, 63}, "Retour", -1};
             break;
-        case RADIO:
-            if (state.radio.preset < 0 || action >= RADIO_PRESETS)
+        case RADIO: {
+            static const LabControl radio[RADIO_CONTROLS] = {
+                {{24, 94, 242, 60}, "FM", 0},
+                {{279, 94, 242, 60}, "AUX", 0},
+                {{534, 94, 242, 60}, "USB", 0},
+                {{46, 302, 201, 70}, "Fréquence -", -1},
+                {{275, 302, 201, 70}, "Fréquence +", -1},
+                {{536, 302, 99, 70}, "Baisser le volume du poste", -1},
+                {{655, 302, 99, 70}, "Augmenter le volume du poste", -1},
+            };
+            if (action >= RADIO_CONTROLS)
                 return 0;
-            *control = (LabControl){{46 + action * 145, 276, 135, 63}, state.radio.presets[action].label,
-                                    action == state.radio.preset};
+            *control = radio[action];
+            if (action < SOURCES)
+                control->selected = state.source == action && (action || radio_current(&state.radio)->khz);
             break;
+        }
         case MEDIA:
             if (state.connected) {
                 static const LabControl commands[] = {
@@ -262,9 +321,9 @@ static int find_control(int index, LabControl *control)
 
 static int action_at(int index)
 {
-    /* Home has no volume panel, so the side and mute actions leave the list. */
-    if (state.page == HOME && index >= SIDE_LEFT) {
-        if (index > PHONE) /* At most Quit, Resume and two tiles. */
+    /* Home and Radio have no phone volume panel, so the side and mute actions leave the list. */
+    if ((state.page == HOME || state.page == RADIO) && index >= SIDE_LEFT) {
+        if (index > PHONE + RADIO_CONTROLS) /* Longest list; also keeps the sum from overflowing. */
             return -1;
         index += 2;
         if (state.connected && index >= mute_index())
@@ -290,6 +349,8 @@ enum LabAction lab_tap(int x, int y)
             return LAB_QUIT;
         if (action == PHONE && phones[state.phone].action)
             return phones[state.phone].action;
+        if (action == GO_RADIO)
+            return open_radio();
         if (action <= GO_DISPLAY)
             state.page = (enum Page)action;
         else if (usb_page()) {
@@ -307,7 +368,7 @@ enum LabAction lab_tap(int x, int y)
             return phones[state.phone].action;
         else if (state.page == HOME) {
             if (action == first_page_action())
-                state.page = RADIO;
+                return open_radio();
             else if (state.phone_keys & NAVIGATION_KEY)
                 return LAB_NAVIGATION;
             else
@@ -315,7 +376,7 @@ enum LabAction lab_tap(int x, int y)
         } else if (state.page == POSITION)
             state.page = HOME;
         else if (state.page == RADIO)
-            radio_select(&state.radio, action - first_page_action());
+            return radio_command(action - first_page_action());
         else if (state.page == MEDIA && state.connected)
             return LAB_PREVIOUS + media_slot(action - first_page_action());
         else if (state.page == MEDIA)
@@ -501,15 +562,6 @@ static void action_button(int index, LabControl control)
     Color ink = highlighted ? p->on_accent : p->ink;
 
     round_fill(r, 11, highlighted ? p->accent : p->raised);
-    if (state.page == RADIO) {
-        const RadioStation *station = state.radio.presets[index - first_page_action()].station;
-        char frequency[RADIO_LABEL];
-        radio_frequency(frequency, station->khz);
-        text(r.x + 14, r.y + 26, BUTTON, station->ps[0] ? station->ps : frequency, ink);
-        text(r.x + 14, r.y + 48, CAPTION, station->ps[0] ? frequency : "SANS RDS",
-             highlighted ? p->on_accent : p->low);
-        return;
-    }
     text(r.x + 16, r.y + 38, BUTTON, control.label, ink);
     if (state.page == HOME || state.page == MEDIA)
         icon(state.page == HOME ? RIGHT : state.playing ? PAUSE : PLAYER,
@@ -572,35 +624,81 @@ static void position_panel(void)
     text(351, 249, BODY, number(altitude + 11, fix.altitude), p->ink);
 }
 
-static void radio_panel(void)
+static void station_panel(void)
 {
     const RadioStation *station = lab_radio();
     int named = station->ps[0] != 0;
-    int rds = named || station->text[0];
     char frequency[RADIO_LABEL];
-    text(46, 128, CAPTION, state.radio.preset < 0 ? "TUNER FM / LECTURE SEULE" : "RADIO FM / DÉMO", p->accent);
+    panel((LabRect){24, 164, 474, 220});
+    if (state.source > 0) {
+        text(46, 190, CAPTION, "SOURCE AUDIO", p->accent);
+        text(45, 238, DISPLAY, state.source == 1 ? "Entrée AUX" :
+                               state.source == 2 ? "Audio USB" :
+                               state.source == 9 ? "Aucune source" : "Autre source", p->ink);
+        text(47, 266, BODY, "Sélectionnez FM pour régler la fréquence.", p->low);
+        return;
+    }
+    text(46, 190, CAPTION, state.source < 0 ? "TUNER EN LECTURE SEULE" : "TUNER FM", p->accent);
     if (!station->khz) {
-        text(46, 192, TITLE, "FM indisponible", p->ink);
-        text(46, 229, BODY, "En attente des données du poste.", p->low);
+        text(46, 236, TITLE, "FM indisponible", p->ink);
+        text(46, 270, BODY, "En attente des données du poste.", p->low);
         return;
     }
     radio_frequency(frequency, station->khz);
-    if (rds) {
-        round_fill((LabRect){405, 109, 70, 30}, 12, p->tint);
-        text(426, 129, CAPTION, "RDS", p->accent);
+    if (named || station->text[0]) {
+        round_fill((LabRect){405, 171, 70, 28}, 12, p->tint);
+        text(426, 190, CAPTION, "RDS", p->accent);
     }
     if (named) {
-        text(45, 184, text_width(DISPLAY, station->ps) > 280 ? TITLE : DISPLAY, station->ps, p->ink);
-        text(475 - text_width(TITLE, frequency), 183, TITLE, frequency, p->low);
+        text(45, 238, text_width(DISPLAY, station->ps) > 280 ? TITLE : DISPLAY, station->ps, p->ink);
+        text(475 - text_width(TITLE, frequency), 237, TITLE, frequency, p->low);
     } else {
-        text(45, 184, DISPLAY, frequency, p->ink);
+        text(45, 238, DISPLAY, frequency, p->ink);
     }
     if (station->text[0]) {
         const char *line = station->text;
-        for (int y = 215; *line && y < (state.radio.preset < 0 ? 350 : 270); y += 22)
+        for (int y = 266; *line && y < 300; y += 22)
             line = text_line(47, y, 427, BODY, line, p->low);
     } else {
-        text(47, 215, BODY, named ? "Aucun texte diffusé." : "Nom de station indisponible.", p->low);
+        text(47, 266, BODY, named ? "Aucun texte diffusé." : "Nom de station indisponible.", p->low);
+    }
+}
+
+static void radio_page(void)
+{
+    LabControl control;
+    char level[12] = "";
+    station_panel();
+    panel((LabRect){514, 164, 262, 220});
+    text(536, 190, CAPTION, "VOLUME DU POSTE", p->accent);
+    text(536, 242, DISPLAY, state.level < 0 ? "--" : number(level + 11, state.level), p->ink);
+    text(622, 242, BODY, "/ 31", p->low);
+    round_fill((LabRect){536, 254, 218, 6}, 3, p->edge);
+    if (state.level > 0)
+        round_fill((LabRect){536, 254, 7 * state.level + 1, 6}, 3, p->accent);
+    if (state.pending)
+        text(536, 288, BUTTON, state.pending > 0 ? "En cours..." : "Non confirmé", state.pending > 0 ? p->accent : p->caution);
+    else if (state.source < 0)
+        text(536, 288, BODY, "Indisponible", p->low);
+
+    for (int i = 0; i < RADIO_CONTROLS; i++) {
+        find_control(first_page_action() + i, &control);
+        LabRect r = control.bounds;
+        int selected = control.selected == 1;
+        Color ink = selected ? p->on_accent : radio_command(i) ? p->ink : p->low;
+        if (i < SOURCES)
+            panel(r);
+        if (i >= SOURCES || selected)
+            round_fill(r, i < SOURCES ? 18 : 11, selected ? p->accent : p->raised);
+        if (i >= QUIETER) {
+            int cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+            line(cx - 12, cy, cx + 12, cy, 4, ink);
+            if (i == LOUDER)
+                line(cx, cy - 12, cx, cy + 12, 4, ink);
+        } else {
+            text(r.x + (r.width - text_width(TITLE, control.label)) / 2, r.y + r.height / 2 + 10,
+                 TITLE, control.label, ink);
+        }
     }
 }
 
@@ -621,9 +719,6 @@ static void primary(void)
         break;
     case POSITION:
         position_panel();
-        break;
-    case RADIO:
-        radio_panel();
         break;
     case MEDIA:
         if (state.connected) {
@@ -784,8 +879,8 @@ static void home(void)
 {
     /* Without a projection adapter there is no phone to report. */
     const struct PhoneStatus *phone = &phones[state.phone ? state.phone : LAB_PHONE_UNPLUGGED];
-    tile(24, "Radio FM", state.radio.preset < 0 ? "Station du poste, en lecture seule." :
-                                                   "Démo des stations, sans le son.", "Voir la radio");
+    tile(24, "Radio FM", state.radio.preset < 0 ? "Sources, fréquence et volume." :
+                                                   "Démo de la radio, sans le son.", "Voir la radio");
     icon(RECEIVER, 77, 143, p->accent);
     tile(408, "Android Auto", phone->hint, phone->action ? phone->button : 0);
     round_fill((LabRect){450, 128, 18, 30}, 4, p->accent);
@@ -821,7 +916,11 @@ void lab_draw(unsigned short *pixels)
         navigation();
         return;
     }
-    primary();
-    side_panel();
+    if (state.page == RADIO) {
+        radio_page();
+    } else {
+        primary();
+        side_panel();
+    }
     navigation();
 }

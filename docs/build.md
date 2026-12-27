@@ -53,7 +53,12 @@ make test-appmain LAB=../medianav-lab \
     IMAGE="$PWD/../medianav-lab/private/NK.bin" SIM="$PWD/../../work/micom/sim"
 ```
 
-The [test adapter](../tests/emulator.py) points the lab scenario at this repository's build directory. It stages the manager, temporary credentials and the firmware binaries on a disposable disk. Look for `PASS: AppMain boot` and a successful Make exit. The final two comparisons check the overlay against the binaries used by QEMU. The screen captures remain in `build/appmain-*.ppm`. No physical car or phone is involved.
+The [test adapter](../tests/emulator.py) points the lab scenario at this repository's build directory. It stages the manager, temporary credentials and the firmware binaries on a disposable disk. It boots twice with the same binaries. Look for `PASS: AppMain boot` on both runs and these additional results from the [audio scenario](audio.md).
+
+1. `PASS: audio commands disabled without the QEMU marker` verifies that the standard overlay stays read-only.
+2. `PASS: manager sources, volume, FM steps and late tuner completion` verifies control on a new guest disk with the test marker and a simulated tuner.
+
+A successful Make exit also verifies both overlay files against the binaries used by QEMU. Inspect `build/appmain-*.ppm` and `build/audio-*.ppm` for screenshots. No physical car or phone is involved.
 
 ## Component licenses
 

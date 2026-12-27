@@ -3,7 +3,7 @@
 #include <limits.h>
 #include <string.h>
 
-#include "micom.h"
+#include "audio.h"
 
 static void check_channel(unsigned khz, const char *label)
 {
@@ -21,8 +21,66 @@ static void check_channel(unsigned khz, const char *label)
     }
 }
 
+static void check_audio(void)
+{
+    unsigned char map[MICOM_SIZE] = {[0xaec] = 9, [0xaee] = 15};
+    MicomAudio a;
+    AudioCommand c = {0};
+    assert(!micom_audio(&a, NULL, MICOM_SIZE) && a.source == -1);
+    assert(!micom_audio(&a, map, MICOM_SIZE - 1));
+    assert(!audio_request(&c, LAB_SOURCE_FM, a, 0));
+    assert(micom_audio(&a, map, MICOM_SIZE) && a.source == 9 && a.volume == 15);
+    assert(!audio_request(&c, LAB_NAVIGATION, a, 0));
+    assert(!audio_request(&c, LAB_FM_UP, a, 0));
+    assert(audio_request(&c, LAB_SOURCE_FM, a, 0) && c.code == 0x64 && !c.value);
+    assert(!audio_request(&c, LAB_SOURCE_USB, a, 1));
+    a.source = 0;
+    audio_update(&c, a, 50);
+    assert(!c.status && !audio_request(&c, LAB_SOURCE_FM, a, 60));
+    a.band = 1;
+    assert(audio_request(&c, LAB_SOURCE_FM, a, 70) && c.code == 0x65 && !c.value);
+    audio_update(&c, a, 80);
+    assert(c.status == 1);
+    a.band = 0;
+    audio_update(&c, a, 90);
+    assert(!c.status && !audio_request(&c, LAB_FM_UP, a, 100));
+    a.khz = 102001;
+    assert(!audio_request(&c, LAB_FM_DOWN, a, 100));
+    a.khz = 87500;
+    assert(audio_request(&c, LAB_FM_DOWN, a, UINT_MAX - 100));
+    assert(c.code == 0x6f && c.value == 108000);
+    audio_update(&c, a, 2398);
+    assert(c.status == 1);
+    audio_update(&c, a, 2399);
+    assert(c.status == -1);
+    a.khz = 108000;
+    audio_update(&c, a, 2500); /* A late completion replaces the timeout. */
+    assert(!c.status && audio_request(&c, LAB_FM_UP, a, 2600) && c.value == 87500);
+    a.source = -1;
+    audio_update(&c, a, 2700);
+    assert(!c.status);
+
+    map[0xaec] = 10;
+    assert(!micom_audio(&a, map, MICOM_SIZE) && a.source == -1);
+    map[0xaec] = 1;
+    map[0xaee] = 32;
+    assert(micom_audio(&a, map, MICOM_SIZE) && a.volume == -1);
+    assert(!audio_request(&c, LAB_VOLUME_UP, a, 0));
+    a.volume = 31;
+    assert(!audio_request(&c, LAB_VOLUME_UP, a, 0));
+    a.volume = 0;
+    assert(!audio_request(&c, LAB_VOLUME_DOWN, a, 0));
+    assert(audio_request(&c, LAB_VOLUME_UP, a, 0) && c.code == 0x72 && c.value == 1);
+    audio_update(&c, a, 200);
+    assert(c.status == 1);
+    a.volume = 1;
+    audio_update(&c, a, 300);
+    assert(!c.status);
+}
+
 int main(void)
 {
+    check_audio();
     unsigned char car[MICOM_SIZE] = {0};
     assert(micom_flags(NULL, MICOM_SIZE) == -1 && micom_flags(car, MICOM_SIZE - 1) == -1);
     assert(micom_flags(car, MICOM_SIZE) == 0);
