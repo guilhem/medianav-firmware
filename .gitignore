@@ -1,0 +1,26 @@
+/build/
+/.venv/
+__pycache__/
+*.pyc
+# Private firmware, device trees, captures and credentials
+/private/
+*.lgu
+*.bin
+*.BIN
+*.img
+*.rom
+*.hex
+*.exe
+*.dll
+*.crt
+*.key
+*.pem
+*.log
+*.jsonl
+*.zip
+*.tar.*
+
+/out/
+*.pin
+*.raw
+*.ppm

@@ -1,0 +1,326 @@
+/* SPDX-License-Identifier: MIT */
+/* CE dashboard bindings for the GPL-3.0-only receiver. */
+#include "rt_session.h"
+#include <rtaa_wince.h>
+#include "ehci.h"
+#include <rtaa/receiver.h>
+#include <memory.h>
+#include <wincrypt.h>
+#include "aa.h"
+#include "phone_media.h"
+#include "dashboard.h"
+
+uint32_t lab_bound_keys(const rtaa_receiver *);
+int lab_video_focus(rtaa_receiver *, bool);
+void plat_mic_request(void);
+
+_Static_assert(RTAA_CE_CHUNK == EHCI_BULK_MAX, "CE transport must fit a full bulk transfer");
+enum { POLL_MS = 10 };
+static rtaa_receiver *receiver;
+static rtaa_wince port;
+static rtaa_transport usb;
+static const char *cert, *key;
+static BYTE pin[32];
+static unsigned bindings;
+static int dark, sensor_due, recover, video_open;
+static struct {
+    int open, voice, second, stalled;
+    uint64_t us;
+    size_t size;
+    BYTE pcm[8192];
+} mic;
+
+static void *allocate(void *ctx, size_t size)
+{
+    (void)ctx;
+    return malloc(size);
+}
+
+static void release(void *ctx, void *memory)
+{
+    (void)ctx;
+    free(memory);
+}
+
+static int entropy(void *ctx, uint8_t *bytes, size_t size)
+{
+    (void)ctx;
+    HCRYPTPROV provider;
+    if (!CryptAcquireContext(&provider, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT | CRYPT_SILENT))
+        return -1;
+    BOOL ok = CryptGenRandom(provider, size, bytes);
+    return CryptReleaseContext(provider, 0) && ok ? 0 : -1;
+}
+
+static int verify_phone(void *ctx, const uint8_t fingerprint[32])
+{
+    (void)ctx;
+    if (!memcmp(pin, fingerprint, sizeof pin))
+        return 0;
+    NKDbgPrintfW(L"LAB RT pin rejected\n");
+    return -1;
+}
+
+int aa_init(const char *identity, const char *private_key)
+{
+    HANDLE f = CreateFileW(L"\\Storage Card\\System\\phone.pin", GENERIC_READ, 1, NULL,
+                           OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return -1;
+    BYTE data[sizeof pin + 1];
+    DWORD size = 0;
+    BOOL ok = ReadFile(f, data, sizeof data, &size, NULL);
+    if (!CloseHandle(f) || !ok || size != sizeof pin)
+        return -1;
+    memcpy(pin, data, sizeof pin);
+    cert = identity;
+    key = private_key;
+    return 0;
+}
+
+static int start(void *ctx, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
+{
+    (void)ctx;
+    if (role == RTAA_VIDEO)
+        return RTAA_OK;
+    int media = role == RTAA_MEDIA;
+    return bits == 16 && rate == (media ? 48000u : 16000u) && channels == (media ? 2 : 1)
+        ? RTAA_OK : RTAA_ENOTSUP;
+}
+
+static int data(void *ctx, rtaa_role role, const uint8_t *bytes, size_t size, uint64_t us)
+{
+    (void)ctx;
+    (void)us;
+    static const int audio[] = {[RTAA_MEDIA]=AA_CH_MEDIA, [RTAA_SYSTEM]=AA_CH_SYSTEM,
+                                [RTAA_SPEECH]=AA_CH_SPEECH};
+    if (role == RTAA_VIDEO)
+        recover |= plat_video(bytes, size);
+    else
+        plat_audio(audio[role], bytes, size);
+    return RTAA_OK;
+}
+
+static void stop(void *ctx, rtaa_role role)
+{
+    (void)ctx;
+    /* Encoder restarts may stop video without giving up projected focus. */
+    (void)role;
+}
+
+static int focus(void *ctx, bool projected)
+{
+    (void)ctx;
+    plat_show(projected);
+    return RTAA_OK;
+}
+
+static int sound(void *ctx, unsigned request)
+{
+    (void)ctx;
+    if (request == 4)
+        return RTAA_AUDIO_FOCUS_LOSS;
+    return request == 1 ? RTAA_AUDIO_FOCUS_GAIN : RTAA_AUDIO_FOCUS_GAIN_TRANSIENT;
+}
+
+static void voice(void *ctx, bool started)
+{
+    (void)ctx;
+    mic.voice = started;
+    plat_mic(mic.voice || mic.open);
+}
+
+static int capture(void *ctx, bool open, uint32_t rate, bool ec, bool anc)
+{
+    (void)ctx;
+    (void)ec;
+    (void)anc;
+    if (rate != 16000)
+        return RTAA_ENOTSUP;
+    mic.open = open;
+    mic.size = mic.second = mic.us = mic.stalled = 0;
+    if (open)
+        plat_mic_request();
+    else
+        plat_mic(mic.voice);
+    return RTAA_OK;
+}
+
+/* Preserve the same PCM timeline as the dashboard audio test. The next
+   acknowledgement can unblock a packet even without another capture event. */
+static void drain(void)
+{
+    while (mic.open) {
+        size_t bytes = mic.second ? 1022 : 1020;
+        if (mic.size < bytes)
+            return;
+        if (!mic.us)
+            mic.us = plat_time_us();
+        if (rtaa_receiver_microphone(receiver, mic.pcm, bytes, mic.us) != RTAA_OK)
+            return;
+        mic.us += mic.second ? 31937 : 31875;
+        mic.second ^= 1;
+        mic.size -= bytes;
+        memmove(mic.pcm, mic.pcm + bytes, mic.size);
+    }
+}
+
+void aa_mic_data(const uint8_t *pcm, size_t size)
+{
+    if (!mic.open)
+        return;
+    if (size > sizeof mic.pcm - mic.size) {
+        if (!mic.stalled)
+            plat_log("microphone window stalled, dropping samples");
+        mic.stalled = 1;
+        return;
+    }
+    mic.stalled = 0;
+    memcpy(mic.pcm + mic.size, pcm, size);
+    mic.size += size;
+    drain();
+}
+
+static int subscribe(void *ctx, uint32_t type, int64_t interval)
+{
+    (void)ctx;
+    (void)interval;
+    if (type != 10)
+        return RTAA_ENOTSUP;
+    sensor_due = 1;
+    return RTAA_OK;
+}
+
+static void unsubscribe(void *ctx, uint32_t type)
+{
+    (void)ctx;
+    (void)type;
+    sensor_due = 0;
+}
+
+static int status(void *ctx, const rtaa_media_status *s)
+{
+    (void)ctx;
+    if (s->has_state)
+        plat_playback(s->state <= LAB_PAUSED ? s->state : LAB_UNREPORTED);
+    return RTAA_OK;
+}
+
+static int metadata(void *ctx, const rtaa_media_metadata *info)
+{
+    (void)ctx;
+    (void)info;
+    return RTAA_OK;
+}
+
+static void reset(void *ctx)
+{
+    (void)ctx;
+    plat_playback(LAB_UNREPORTED);
+}
+
+int rt_begin(HANDLE dev, int night)
+{
+    dark = night;
+    sensor_due = recover = bindings = video_open = mic.voice = 0;
+    const rtaa_allocator memory = {NULL, allocate, release};
+    rtaa_receiver_config c = {
+        .memory = memory, .memory_limit = 2 * 1024 * 1024,
+        .tls = {.memory = memory, .certificate = (const BYTE *)cert, .certificate_size = strlen(cert) + 1,
+                .private_key = (const BYTE *)key, .private_key_size = strlen(key) + 1,
+                .random = entropy, .peer_fingerprint = verify_phone},
+        .sink = {.start = start, .data = data, .stop = stop, .video_focus = focus, .audio_focus = sound,
+                 .microphone = capture, .voice_session = voice, .sensor_start = subscribe, .sensor_stop = unsubscribe,
+                 .media_status = status, .media_metadata = metadata, .media_info_reset = reset},
+        .geometry = {LAB_WIDTH, LAB_HEIGHT, 0, 0, 0, 0, LAB_WIDTH, LAB_HEIGHT},
+        .channels = {
+            [RTAA_VIDEO] = {AA_CH_VIDEO, AA_VIDEO_MSG_MAX}, [RTAA_INPUT] = {AA_CH_INPUT, 4096},
+            [RTAA_MEDIA] = {AA_CH_MEDIA, AA_MSG_MAX}, [RTAA_SYSTEM] = {AA_CH_SYSTEM, AA_MSG_MAX},
+            [RTAA_SPEECH] = {AA_CH_SPEECH, AA_MSG_MAX}, [RTAA_SENSOR] = {AA_CH_SENSOR, 4096},
+            [RTAA_MIC] = {AA_CH_MIC, 4096}, [RTAA_MEDIA_INFO] = {9, AA_MSG_MAX},
+        },
+        .name = "Media Nav Lab", .manufacturer = "Lab", .model = "CE",
+        .io_timeout_ms = POLL_MS, .write_timeout_ms = 2000, .version_write_timeout_ms = 5000,
+        .heartbeat_ms = 1000, .session_timeout_ms = 10000, .idle_ping_after_open = true,
+        .initial_video_focus = true, .video_fps = 30, .microphone_status_first = true,
+        .sensor_mask = RTAA_SENSOR_NIGHT, .input_keycode_count = PHONE_KEY_COUNT,
+    };
+    memcpy(c.input_keycodes, phone_codes, sizeof phone_codes);
+    int rc = rtaa_wince_open(&port, dev, &usb);
+    if (rc)
+        return rc;
+    /* The receiver borrows the watcher's handle. Only the watcher can check
+       STOP and hand the bus back before it closes the exclusive handle. */
+    c.transport = usb;
+    c.transport.close = NULL;
+    c.transport.read = NULL;
+    rc = rtaa_receiver_create(&c, &receiver);
+    return rc ? rc : rtaa_receiver_start(receiver);
+}
+
+int rt_poll(void)
+{
+    if (rtaa_receiver_state(receiver) == RTAA_FAILED)
+        return rtaa_receiver_error(receiver);
+    int rc = rtaa_receiver_poll(receiver);
+    if (rc < 0)
+        return rc;
+    /* Use full CE transfers while poll handles the heartbeat and deadlines. */
+    static BYTE input[RTAA_CE_CHUNK];
+    int count = usb.read(usb.ctx, input, sizeof input, POLL_MS);
+    if (count < 0)
+        return count;
+    if (count && (rc = rtaa_receiver_feed(receiver, input, count)) < 0)
+        return rc;
+    if (rtaa_receiver_state(receiver) == RTAA_CLOSED)
+        return 1;
+    /* No receiver reentry from the synchronous sink callbacks. */
+    rtaa_snapshot snapshot;
+    rc = rtaa_receiver_snapshot(receiver, &snapshot);
+    if (rc)
+        return rc;
+    int open = snapshot.open_roles & (1u << RTAA_VIDEO);
+    if (video_open && !open)
+        plat_show(0);
+    video_open = open;
+    unsigned mask = lab_bound_keys(receiver);
+    if (mask != bindings)
+        plat_phone_keys(bindings = mask);
+    if (sensor_due) {
+        sensor_due = 0;
+        rtaa_receiver_night(receiver, dark);
+    }
+    if (recover) {
+        recover = 0;
+        rtaa_receiver_request_keyframe(receiver);
+    }
+    drain();
+    return 0;
+}
+
+void rt_end(void)
+{
+    rtaa_receiver_destroy(receiver);
+    receiver = NULL;
+}
+
+void aa_touch(int action, int x, int y)
+{
+    rtaa_receiver_touch(receiver, action, 0, x, y, plat_time_us());
+}
+
+void aa_phone_key(unsigned slot, int down)
+{
+    rtaa_receiver_key(receiver, phone_codes[slot], down, plat_time_us());
+}
+
+void aa_night(int enabled)
+{
+    dark = enabled;
+    rtaa_receiver_night(receiver, dark);
+}
+
+void aa_video_focus(int projected)
+{
+    lab_video_focus(receiver, projected);
+}

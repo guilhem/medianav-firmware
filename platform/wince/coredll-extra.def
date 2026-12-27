@@ -1,0 +1,20 @@
+LIBRARY COREDLL.dll
+EXPORTS
+    RegisterDevice
+    DeregisterDevice
+    AllocPhysMem
+    FreePhysMem
+    _vsnprintf
+    memcpy
+    memmove
+    memset
+    memcmp
+    strlen
+    strtol
+    GetCommState
+    SetCommState
+    SetCommTimeouts
+    ClearCommError
+    CryptAcquireContextW
+    CryptGenRandom
+    CryptReleaseContext
