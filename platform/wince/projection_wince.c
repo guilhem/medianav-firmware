@@ -439,13 +439,20 @@ static BOOL watch_port(HANDLE dev)
 {
     wait_state state = {0};
     enum LabPhone after = LAB_PHONE_INTERRUPTED;
-    int ready = 0, storage = 0;
+    int ready = 0, storage = 0, seen_on_port = 0;
     DWORD status;
     while ((status = WaitForSingleObject(closing, 250)) == WAIT_TIMEOUT) {
         int plugged = dev ? accessory_attached(dev) : 0;
         if (plugged == AAU_PORT_UNAVAILABLE)
             continue;
         int stick = GetFileAttributesW(AAU_STICK) != (DWORD)-1;
+        /* CE can retain an open mount after unplug. Only trust absence on a port that saw it. */
+        if (!stick)
+            seen_on_port = 0;
+        else if (plugged)
+            seen_on_port = 1;
+        else if (seen_on_port)
+            stick = 0;
         /* The mount folder can appear before its marker is readable. */
         if (!stick)
             storage = 0;
@@ -454,11 +461,10 @@ static BOOL watch_port(HANDLE dev)
             storage = 1;
         }
         EnterCriticalSection(&ui);
-        /* A tap re-arms detection once, including the full storage mount delay. */
-        if (relaunch && plugged && !stick)
+        /* A removed stick cannot be a phone switching USB modes. Re-arm even on a quick swap. */
+        if (!stick && (link == LAB_PHONE_STORAGE || (relaunch && plugged)))
             state = (wait_state){0};
         relaunch = 0;
-        /* A quick device swap can keep state.used set after the mount is gone. */
         if (stick || !plugged)
             after = LAB_PHONE_INTERRUPTED;
         int start = dev && wait_step(&state, plugged, stick, GetTickCount());

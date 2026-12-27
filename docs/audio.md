@@ -29,6 +29,8 @@ Connect a simulated stick instead of a phone. Under **Médias**, use **Titres** 
 
 Switching sources or entering standby pauses USB playback. Selecting USB again or waking the radio resumes the track if it was playing. A manual pause stays in effect.
 
+Removing the stick stops playback even if Windows CE keeps its folder open. Once the track list clears, you can plug in a phone. The [reconnection test](../tests/tuner.py) does this immediately and checks that Android Auto reports the driving restrictions again.
+
 ![CE playing the synthetic WMA track with repeat and shuffle enabled](usb.png)
 
 [The USB test](../tests/usb_music.py) generates three stereo tones, navigates with touch and steering controls and checks pause, repeat, shuffle, file rejection, source changes and removal. It measures the 500, 750 and 1000 Hz tones with opposite channel polarities in QEMU's captured audio and verifies that the stick remains unchanged. The [format probe](../media/format.c) screens headers before Windows CE DirectShow opens a file. Decoder support still depends on the guest image.

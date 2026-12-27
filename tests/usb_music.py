@@ -81,8 +81,9 @@ def exercise(vm, directory, peer):
         raise RuntimeError("The dashboard resumed a track paused by the listener")
     action(493, 428)
     action(240, 330, first)
+    start = log.stat().st_size
     rpc(vm, "device_del", id="lab-usb")
-    wait_uart(log, b"USB tracks=0 track=-1 state=0 error=1", vm=vm)
+    wait_uart(log, b"USB tracks=0 track=-1 state=0 error=1", start=start, vm=vm)
     if sha256(stick) != digest:
         raise RuntimeError("USB storage was changed")
     print("PASS: CE USB enumeration, routing, playback, pause, steering, modes, invalid track and removal")

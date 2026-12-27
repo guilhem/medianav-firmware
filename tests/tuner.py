@@ -108,6 +108,18 @@ def check_controls(vm, directory, peer, phone, context):
         elif not enabled and isinstance(peer, TunerPeer):
             check_phone(vm, directory, peer, session)
 
+    def reconnect():
+        start = log.stat().st_size
+        rpc(vm, "device_add", **phone.replug.device())
+        wait_uart(log, b"LAB projection session start", start=start, timeout=60, vm=vm)
+        session = DashboardPhone(phone.replug, context)
+        session.connect()
+        check_keys(session, False, subscribe=True)
+        rpc(vm, "device_del", id="peer")
+        end = wait_uart(log, session.detached, start=start, vm=vm)
+        wait_uart(log, b"LAB AAU attach peer", start=end, timeout=30, vm=vm)
+        print("PASS: driving remains restricted (27) after a USB reconnection")
+
     night = appmain.expect_night
     with patch.object(appmain, "expect_night", check_keys), patch.object(appmain, "Session", DashboardPhone):
         boot(vm, directory, peer, phone, context)
@@ -119,15 +131,7 @@ def check_controls(vm, directory, peer, phone, context):
         if b"LAB AppMain request " in log.read_bytes():
             raise RuntimeError("Manager control enabled without the QEMU marker")
         print("PASS: audio commands disabled without the QEMU marker")
-        rpc(vm, "device_add", **phone.replug.device())
-        wait_uart(log, b"LAB projection session start", count=2, timeout=60, vm=vm)
-        session = DashboardPhone(phone.replug, context)
-        session.connect()
-        check_keys(session, False, subscribe=True)
-        rpc(vm, "device_del", id="peer")
-        wait_uart(log, session.detached, count=2, vm=vm)
-        wait_uart(log, b"LAB AAU attach peer", count=3, timeout=30, vm=vm)
-        print("PASS: driving remains restricted (27) after a USB reconnection")
+        reconnect()
         return
 
     def state(source, volume, khz, status=0):
@@ -172,6 +176,7 @@ def check_controls(vm, directory, peer, phone, context):
         raise RuntimeError("Radio screen did not return to the original FM state")
     features(vm, directory, peer, phone, context)
     usb_music.exercise(vm, directory, peer)
+    reconnect()  # Plug in as soon as the player lets go, without a phone mode-switch delay.
     peer.watchdog.clear()
     if not peer.watchdog.wait(30):
         raise TimeoutError("Manager watchdog missing after tuner timeout")
@@ -189,10 +194,9 @@ def audio_disk(directory, root):
 
 
 def run(image, sim, directory, controls):
-    with patch.object(appmain, "exercise", check_controls):
+    with patch.object(appmain, "exercise", check_controls), patch.object(appmain, "Phone", ReconnectPhone):
         if not controls:
-            with patch.object(appmain, "Phone", ReconnectPhone):
-                return appmain.run(image, sim, directory)
+            return appmain.run(image, sim, directory)
         wav = directory / "output.wav"
         command = partial(appmain.board_command, audio="wav,path=" + str(wav).replace(",", ",,"))
         with (patch.object(appmain, "Peer", TunerPeer), patch.object(appmain.emmc, "from_folders", audio_disk),
