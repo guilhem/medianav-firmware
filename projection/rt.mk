@@ -2,8 +2,8 @@
 # Windows CE MIPS II build of the pinned rt-androidauto receiver, CE transport and Au1300 driver.
 # RT is the rt-androidauto-wince checkout, which is only read.
 RT ?= build/rt-androidauto-wince
-RT_REVISION := fba334d802f0f8a504d05fd5dec05c40bc4d9ff2
-RT_CORE_REVISION := 1a62ff5488b391d9b144a935cf03b9ca0e94a8d7
+RT_REVISION := 389e112f919488a84b87a60e33794fb902c95e4f
+RT_CORE_REVISION := 89fbfa50ce4685d6793c3234cec4c666046e85ba
 
 # The application and the driver share the Au1300's 16 KiB transfer size.
 RT_INCLUDES = -DRTAA_CE_CHUNK=16384u -I$(RT)/include -I$(RT)/core/include \
@@ -30,7 +30,7 @@ build/rt/checkout: FORCE | build/rt/obj
 	@head=$$(git -C "$(RT)" rev-parse HEAD) && core=$$(git -C "$(RT)/core" rev-parse HEAD) && \
 	    test "$$head $$core" = "$(RT_REVISION) $(RT_CORE_REVISION)" && \
 	    git -C "$(RT)" diff --quiet HEAD -- include src drivers && \
-	    git -C "$(RT)/core" diff --quiet HEAD -- include src generated third_party/nanopb || \
+	    git -C "$(RT)/core" diff --quiet HEAD -- include src generated third_party/nanopb tests/data/gal-root.pem || \
 	    { echo "Expected unmodified RT sources at $(RT_REVISION) with core $(RT_CORE_REVISION)" >&2; exit 1; }; \
 	    echo "$(abspath $(RT)) $$head $$core" | cmp -s - $@ || echo "$(abspath $(RT)) $$head $$core" > $@
 

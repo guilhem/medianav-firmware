@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: MIT
 """Simulate FM/AM stations and physical buttons on the local MICOM socket."""
+from contextlib import contextmanager
 from functools import partial, reduce
 from operator import xor
 from unittest.mock import patch
 
 import appmain
 import usb_music
+from trust import stage_root
 from dashboard_phone import DashboardPhone, check_phone
 from aa_phone import SENSOR, fields
-from boot import capture, tap, wait_ticks, wait_uart
+from aoa_peer import Phone
+from boot import capture, rpc, tap, wait_ticks, wait_uart
 
 
 class TunerPeer(appmain.Peer):
@@ -76,16 +79,33 @@ class TunerPeer(appmain.Peer):
                     self.cancelled = True
 
 
+class ReconnectPhone(Phone):
+    @contextmanager
+    def guest(self, command, directory, stream, *peers):
+        with Phone("replug") as self.replug:
+            with super().guest(command, directory, stream, *peers, self.replug) as vm:
+                yield vm
+
+
 def check_controls(vm, directory, peer, phone, context):
     def check_keys(session, enabled, subscribe=False):
-        # The firmware advertises illumination only. The lab also tests a mock driving status.
+        # The dashboard advertises lights and driving restrictions. The lab expects unrestricted driving.
         if subscribe:
             session.open_channel(SENSOR)
             session.send(SENSOR, 0x8001, b"\x08\x0a\x10\x64")
             if fields(session.expect(SENSOR, 0x8002)).get(1) != 0:
                 raise RuntimeError("The head unit rejected the night sensor")
         night(session, enabled)
-        if not enabled and isinstance(peer, TunerPeer):
+        if subscribe:
+            session.send(SENSOR, 0x8001, b"\x08\x0d\x10\x64")
+            if fields(session.expect(SENSOR, 0x8002)).get(1) != 0:
+                raise RuntimeError("The head unit rejected the driving sensor")
+            report = fields(session.expect(SENSOR, 0x8003))
+            if fields(report.get(13, b"")).get(1) != 27:
+                raise RuntimeError("Expected restricted driving (27)")
+            session.ping()  # A duplicate sensor event before the reply fails the exchange.
+            print("PASS: driving subscription acknowledged, one restricted report (27)", flush=True)
+        elif not enabled and isinstance(peer, TunerPeer):
             check_phone(vm, directory, peer, session)
 
     night = appmain.expect_night
@@ -99,6 +119,15 @@ def check_controls(vm, directory, peer, phone, context):
         if b"LAB AppMain request " in log.read_bytes():
             raise RuntimeError("Manager control enabled without the QEMU marker")
         print("PASS: audio commands disabled without the QEMU marker")
+        rpc(vm, "device_add", **phone.replug.device())
+        wait_uart(log, b"LAB projection session start", count=2, timeout=60, vm=vm)
+        session = DashboardPhone(phone.replug, context)
+        session.connect()
+        check_keys(session, False, subscribe=True)
+        rpc(vm, "device_del", id="peer")
+        wait_uart(log, session.detached, count=2, vm=vm)
+        wait_uart(log, b"LAB AAU attach peer", count=3, timeout=30, vm=vm)
+        print("PASS: driving remains restricted (27) after a USB reconnection")
         return
 
     def state(source, volume, khz, status=0):
@@ -154,6 +183,7 @@ make_disk = appmain.emmc.from_folders
 
 
 def audio_disk(directory, root):
+    stage_root(root / "Storage Card/System")
     (root / "Storage Card/System/qemu-audio.lab").touch()
     return make_disk(directory, root)
 
@@ -161,7 +191,8 @@ def audio_disk(directory, root):
 def run(image, sim, directory, controls):
     with patch.object(appmain, "exercise", check_controls):
         if not controls:
-            return appmain.run(image, sim, directory)
+            with patch.object(appmain, "Phone", ReconnectPhone):
+                return appmain.run(image, sim, directory)
         wav = directory / "output.wav"
         command = partial(appmain.board_command, audio="wav,path=" + str(wav).replace(",", ",,"))
         with (patch.object(appmain, "Peer", TunerPeer), patch.object(appmain.emmc, "from_folders", audio_disk),

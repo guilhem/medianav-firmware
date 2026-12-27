@@ -27,7 +27,7 @@ make -j4 overlay
 (cd out && sha256sum -c SHA256SUMS)
 ```
 
-Both files in `out/Storage Card/System/` should report `OK` for the dashboard and USB driver. The [QEMU guide](docs/build.md#boot-in-qemu) explains how to supply the private fixture and run `make test-appmain`.
+All three files in `out/Storage Card/System/` should report `OK` for the dashboard, USB driver and public Google root. The [QEMU guide](docs/build.md#boot-in-qemu) explains how to supply the private fixture and run `make test-appmain`.
 
 ## What to try in QEMU
 
@@ -37,6 +37,8 @@ Both files in `out/Storage Card/System/` should report `OK` for the dashboard an
 - **Réglages** includes sound, radio options, theme, clock, trip data and Eco scores. Automatic night mode follows the lights.
 
 ![Radio with a simulated RDS station at 103.2 MHz, RadioText and head unit volume controls](docs/radio.png)
+
+The simulated phone uses a temporary certificate pin. Without a pin, RT verifies the phone against the Google root. The dashboard always reports restricted driving until a reliable parked signal is available. See [authentication and driving state](docs/build.md#phone-authentication-and-driving-state) for the exact behavior.
 
 ## Work on the firmware
 

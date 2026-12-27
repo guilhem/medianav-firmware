@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Firmware checks on top of the lab's simulated phone and service discovery."""
 import appmain
-from aa_phone import CONTROL, PHONE_KEYS, PLAYBACK, Session, _pairs, fields
+from aa_phone import CONTROL, PHONE_KEYS, PLAYBACK, SENSOR, Session, _pairs, fields
 from boot import button, capture, release, tap, wait_ticks, wait_uart
 from projection import test_touch
 
@@ -15,6 +15,9 @@ class DashboardPhone(Session):
             # The lab checks the exact set of eight base services. Check the
             # extra phone-status channel separately, then give it the base set.
             services = [value for n, value in _pairs(data) if n == 1]
+            sensors = [fields(service).get(2, b"") for service in services if fields(service).get(1) == SENSOR]
+            if len(sensors) != 1 or sorted(fields(v)[1] for n, v in _pairs(sensors[0]) if n == 1) != [10, 13]:
+                raise RuntimeError("Expected only night and driving sensors")
             extra = [value for value in services if fields(value).get(1) == PHONE]
             if len(extra) != 1 or fields(extra[0]) != {1: PHONE, 10: b""}:
                 raise RuntimeError("Missing or invalid phone status service")

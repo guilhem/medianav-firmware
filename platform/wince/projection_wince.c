@@ -12,6 +12,7 @@
 #include <wait.h>
 #include "rt_session.h"
 #include <rtaa_wince.h>
+#include <rtaa/receiver.h>
 
 IMPORT BOOL PostMessageW(HWND, unsigned, unsigned, long);
 int audio_session_end(void);
@@ -34,11 +35,13 @@ static int relaunch;
 static unsigned short frames[2][AA_WIDTH * AA_HEIGHT];
 static int front, displayed, pressed, night;
 static struct Touch { int action, x, y; } release_touch;
+/* No validated parked signal is available on this head unit. */
+static unsigned driving = RTAA_DRIVING_RESTRICTED;
 static unsigned phone_keys;
 static enum LabPlayback playback;
 static LabPhoneInfo phone_info = {.battery = -1};
 static struct Controls {
-    int night_changed, resume, tick, count;
+    int night_changed, driving_changed, resume, tick, count;
     DWORD down_at;
     unsigned key;
     DWORD key_at;
@@ -135,6 +138,7 @@ static DWORD controls(void *unused)
             pending.count = pressed = 0;
         struct Controls due = pending;
         int dark = night;
+        unsigned restrictions = driving;
         pending = (struct Controls){0};
         LeaveCriticalSection(&ui);
 
@@ -147,6 +151,8 @@ static DWORD controls(void *unused)
         }
         if (port && due.night_changed)
             aa_night(dark);
+        if (port && due.driving_changed)
+            rt_driving(restrictions);
         if (due.resume && (view == NATIVE || view == RETRY)) {
             if (port) {
                 wait_picture(0);
@@ -255,6 +261,17 @@ void projection_night(int enabled)
     pending.night_changed = 1;
     LeaveCriticalSection(&ui);
     SetEvent(wake);
+}
+
+void projection_driving(unsigned restrictions)
+{
+    EnterCriticalSection(&ui);
+    if (driving != restrictions) {
+        driving = restrictions;
+        pending.driving_changed = 1;
+        SetEvent(wake);
+    }
+    LeaveCriticalSection(&ui);
 }
 
 static void set_gain(HWAVEOUT stream)
@@ -377,10 +394,11 @@ static BOOL session(HANDLE device, wait_state *state, enum LabPhone *after)
     port = device;
     EnterCriticalSection(&ui);
     int dark = night;
+    unsigned restrictions = driving;
     pending = (struct Controls){0};
     LeaveCriticalSection(&ui);
     NKDbgPrintfW(L"LAB projection session start\n");
-    int rc = rt_begin(device, dark);
+    int rc = rt_begin(device, dark, restrictions);
     while (!rc && !failed && WaitForSingleObject(closing, 0) != 0) {
         rc = rt_poll();
         core_unlock();
@@ -489,19 +507,6 @@ static void microphone(int event)
         NKDbgPrintfW(L"LAB projection microphone closed\n");
 }
 
-static BOOL load_pem(const wchar_t *path, char *buffer)
-{
-    HANDLE file = CreateFileW(path, GENERIC_READ, 1, NULL, OPEN_EXISTING, 0, NULL);
-    if (file == INVALID_HANDLE_VALUE)
-        return FALSE;
-    DWORD length = 0;
-    BOOL ok = ReadFile(file, buffer, 4096, &length, NULL);
-    if (!CloseHandle(file) || !ok || !length || length >= 4096)
-        return FALSE;
-    buffer[length] = 0;
-    return TRUE;
-}
-
 static void unavailable(void)
 {
     EnterCriticalSection(&ui);
@@ -515,11 +520,9 @@ static void unavailable(void)
 
 static DWORD run(void *unused)
 {
-    static char certificate[4096], key[4096];
     (void)unused;
     decoder = video_open();
-    if (!decoder || !load_pem(L"\\Storage Card\\System\\unit.pem", certificate) ||
-        !load_pem(L"\\Storage Card\\System\\unit.key", key) || aa_init(certificate, key)) {
+    if (!decoder || rt_init()) {
         NKDbgPrintfW(L"LAB projection FAIL init\n");
         video_close(decoder);
         unavailable();

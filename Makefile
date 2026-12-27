@@ -21,7 +21,9 @@ CE_TARGET := -target mipsel-pc-wince6.0-gnu -march=mips2 -ffreestanding -fno-bui
 overlay: wince-appmain
 	install -Dm644 build/rt/AppMain.exe "out/Storage Card/System/AppMain.exe"
 	install -Dm644 build/rt/rtaausb.dll "out/Storage Card/System/aausb.dll"
-	cd out && sha256sum "Storage Card/System/AppMain.exe" "Storage Card/System/aausb.dll" > SHA256SUMS
+	install -Dm644 "$(RT)/core/tests/data/gal-root.pem" "out/Storage Card/System/gal-root.pem"
+	cd out && sha256sum "Storage Card/System/AppMain.exe" "Storage Card/System/aausb.dll" \
+	    "Storage Card/System/gal-root.pem" > SHA256SUMS
 
 test: build/appmain-ui-test build/radio-test build/trip-test build/rgb565-test build/local-audio-test
 	./build/appmain-ui-test
@@ -100,6 +102,7 @@ test-appmain: overlay
 	PYTHONPATH="$(LAB)/tests:$(LAB)/rom" $(PYTHON) -B tests/emulator.py "$(IMAGE)" "$(SIM)"
 	cmp "out/Storage Card/System/AppMain.exe" build/rt/AppMain.exe
 	cmp "out/Storage Card/System/aausb.dll" build/rt/rtaausb.dll
+	cmp "out/Storage Card/System/gal-root.pem" "$(RT)/core/tests/data/gal-root.pem"
 
 test-bluetooth: overlay
 	@test -f "$(IMAGE)" && test -d "$(SIM)" && test -x "$(QEMU_BLUE)" || \

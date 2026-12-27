@@ -17,7 +17,8 @@ enum { POLL_MS = 10 };
 static rtaa_receiver *receiver;
 static rtaa_wince port;
 static rtaa_transport usb;
-static const char *cert, *key;
+static char cert[4096], key[4096], ca[4096];
+static int pinned;
 static BYTE pin[32];
 static unsigned bindings;
 static LabPhoneInfo info;
@@ -60,21 +61,53 @@ static int verify_phone(void *ctx, const uint8_t fingerprint[32])
     return -1;
 }
 
-int aa_init(const char *identity, const char *private_key)
+static BOOL load_pem(const wchar_t *path, char *buffer)
 {
+    HANDLE file = CreateFileW(path, GENERIC_READ, 1, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return FALSE;
+    DWORD length = 0;
+    BOOL ok = ReadFile(file, buffer, 4096, &length, NULL);
+    if (!CloseHandle(file) || !ok || !length || length >= 4096)
+        return FALSE;
+    buffer[length] = 0;
+    return strlen(buffer) == length;
+}
+
+int rt_init(void)
+{
+    if (!load_pem(L"\\Storage Card\\System\\unit.pem", cert) ||
+        !load_pem(L"\\Storage Card\\System\\unit.key", key))
+        return -1;
+
     HANDLE f = CreateFileW(L"\\Storage Card\\System\\phone.pin", GENERIC_READ, 1, NULL,
                            OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE)
-        return -1;
-    BYTE data[sizeof pin + 1];
-    DWORD size = 0;
-    BOOL ok = ReadFile(f, data, sizeof data, &size, NULL);
-    if (!CloseHandle(f) || !ok || size != sizeof pin)
-        return -1;
-    memcpy(pin, data, sizeof pin);
-    cert = identity;
-    key = private_key;
+    pinned = f != INVALID_HANDLE_VALUE;
+    if (!pinned) {
+        /* Only a missing file selects Google trust. Never retry a rejected peer with a pin. */
+        if (GetLastError() != ERROR_FILE_NOT_FOUND ||
+            !load_pem(L"\\Storage Card\\System\\gal-root.pem", ca))
+            return -1;
+        NKDbgPrintfW(L"LAB RT trust Google root\n");
+    } else {
+        DWORD high = 0, size = 0;
+        BOOL ok = GetFileSize(f, &high) == sizeof pin && !high && ReadFile(f, pin, sizeof pin, &size, NULL);
+        if (!CloseHandle(f) || !ok || size != sizeof pin)
+            return -1;
+        NKDbgPrintfW(L"LAB RT trust phone pin\n");
+    }
     return 0;
+}
+
+static void tls_diagnostics(void *ctx, const rtaa_tls_diagnostics *info)
+{
+    (void)ctx;
+    if (rtaa_tls_expired(info))
+        NKDbgPrintfW(L"LAB RT certificate expired, check UTC clock\n");
+    if (rtaa_tls_not_yet_valid(info))
+        NKDbgPrintfW(L"LAB RT certificate not yet valid, check UTC clock\n");
+    if (!info->handshake_complete)
+        NKDbgPrintfW(L"LAB RT TLS handshake failed\n");
 }
 
 static int start(void *ctx, rtaa_role role, uint32_t rate, uint8_t channels, uint8_t bits)
@@ -184,6 +217,8 @@ static int subscribe(void *ctx, uint32_t type, int64_t interval)
 {
     (void)ctx;
     (void)interval;
+    if (type == 13)
+        return RTAA_OK; /* RT replies with its stored value after the acknowledgement. */
     if (type != 10)
         return RTAA_ENOTSUP;
     sensor_due = 1;
@@ -193,8 +228,8 @@ static int subscribe(void *ctx, uint32_t type, int64_t interval)
 static void unsubscribe(void *ctx, uint32_t type)
 {
     (void)ctx;
-    (void)type;
-    sensor_due = 0;
+    if (type == 10)
+        sensor_due = 0;
 }
 
 static int status(void *ctx, const rtaa_media_status *s)
@@ -250,7 +285,7 @@ static void clear_calls(void *ctx)
     calls(ctx, NULL);
 }
 
-int rt_begin(HANDLE dev, int night)
+int rt_begin(HANDLE dev, int night, unsigned restrictions)
 {
     info = (LabPhoneInfo){.battery = -1};
     dark = night;
@@ -260,8 +295,11 @@ int rt_begin(HANDLE dev, int night)
         .memory = memory, .memory_limit = 2 * 1024 * 1024,
         .tls = {.memory = memory, .certificate = (const BYTE *)cert, .certificate_size = strlen(cert) + 1,
                 .private_key = (const BYTE *)key, .private_key_size = strlen(key) + 1,
-                .random = entropy, .peer_fingerprint = verify_phone},
-        .sink = {.start = start, .data = data, .stop = stop, .video_focus = focus, .audio_focus = sound,
+                .random = entropy,
+                .trust_policy = pinned ? RTAA_TLS_CA_HOSTNAME : RTAA_TLS_ANDROID_AUTO_CA,
+                .peer_fingerprint = pinned ? verify_phone : NULL,
+                .ca = pinned ? NULL : (const BYTE *)ca, .ca_size = pinned ? 0 : strlen(ca) + 1},
+        .sink = {.tls_diagnostics = tls_diagnostics, .start = start, .data = data, .stop = stop, .video_focus = focus, .audio_focus = sound,
                  .microphone = capture, .voice_session = voice, .sensor_start = subscribe, .sensor_stop = unsubscribe,
                  .media_status = status, .media_metadata = metadata, .media_info_reset = reset,
                  .battery_status = battery, .phone_status = calls, .phone_reset = clear_calls},
@@ -277,7 +315,7 @@ int rt_begin(HANDLE dev, int night)
         .io_timeout_ms = POLL_MS, .write_timeout_ms = 2000, .version_write_timeout_ms = 5000,
         .heartbeat_ms = 1000, .session_timeout_ms = 10000, .idle_ping_after_open = true,
         .initial_video_focus = true, .video_fps = 30, .microphone_status_first = true,
-        .sensor_mask = RTAA_SENSOR_NIGHT, .input_keycode_count = PHONE_KEY_COUNT,
+        .sensor_mask = RTAA_SENSOR_NIGHT | RTAA_SENSOR_DRIVING, .input_keycode_count = PHONE_KEY_COUNT,
     };
     memcpy(c.input_keycodes, phone_codes, sizeof phone_codes);
     int rc = rtaa_wince_open(&port, dev, &usb);
@@ -289,6 +327,8 @@ int rt_begin(HANDLE dev, int night)
     c.transport.close = NULL;
     c.transport.read = NULL;
     rc = rtaa_receiver_create(&c, &receiver);
+    if (!rc)
+        rc = rtaa_receiver_driving(receiver, restrictions);
     return rc ? rc : rtaa_receiver_start(receiver);
 }
 
@@ -351,6 +391,11 @@ void aa_night(int enabled)
 {
     dark = enabled;
     rtaa_receiver_night(receiver, dark);
+}
+
+void rt_driving(unsigned restrictions)
+{
+    rtaa_receiver_driving(receiver, restrictions);
 }
 
 void aa_video_focus(int projected)

@@ -16,11 +16,11 @@ git -C build/wince-sdk checkout --detach 1696452417a0cf06e7e84e0819863e31e58b386
 
 ## Prepare the external projects
 
-The [RT build](../projection/rt.mk) checks both the WinCE port and its core submodule (`1a62ff5488b391d9b144a935cf03b9ca0e94a8d7`). The audio patch applies to a build copy of the Media Nav Android Auto source.
+The [RT build](../projection/rt.mk) checks both the WinCE port and its core submodule (`89fbfa50ce4685d6793c3234cec4c666046e85ba`), including the public Google root used by the receiver. The audio patch applies to a build copy of the Media Nav Android Auto source.
 
 ```sh
 git clone https://github.com/guilhem/rt-androidauto-wince.git build/rt-androidauto-wince
-git -C build/rt-androidauto-wince checkout --detach fba334d802f0f8a504d05fd5dec05c40bc4d9ff2
+git -C build/rt-androidauto-wince checkout --detach 389e112f919488a84b87a60e33794fb902c95e4f
 git -C build/rt-androidauto-wince submodule update --init core
 
 git clone https://github.com/EllieCZSK/medianav-android-auto.git build/medianav-android-auto
@@ -42,11 +42,33 @@ make -j4 overlay
 (cd out && sha256sum -c SHA256SUMS)
 ```
 
-The MIPS dashboard and the USB driver should both report `OK`. The overlay contains `AppMain.exe` and `aausb.dll` in `out/Storage Card/System/`. The QEMU tests supply the local identity and simulated phone pin.
+The three entries in `out/SHA256SUMS` should report `OK`. The overlay contains the following files in `out/Storage Card/System/`.
+
+| File | Build input |
+| --- | --- |
+| `AppMain.exe` | `build/rt/AppMain.exe`, the MIPS dashboard |
+| `aausb.dll` | `build/rt/rtaausb.dll`, renamed for CE startup |
+| `gal-root.pem` | The public Google Automotive Link root from `core/tests/data/gal-root.pem` in the pinned RT checkout |
+
+## Phone authentication and driving state
+
+The dashboard needs its own local `unit.pem` and `unit.key` beside `AppMain.exe`. These identify the receiver to the phone. Keep both out of Git and distributed overlays. The QEMU tests generate temporary identities. The build never copies a test receiver identity from RT.
+
+[The receiver adapter](../projection/rt_session.c) chooses one way to verify the phone at startup.
+
+| `phone.pin` | What happens |
+| --- | --- |
+| Absent | RT checks the Google root fingerprint, the phone's certificate chain, dates and organization. The guest needs a correct UTC clock. |
+| Exactly 32 readable bytes | Only this raw SHA-256 fingerprint of the phone's leaf certificate is accepted. QEMU uses this mode with its synthetic phone. |
+| Any other size, or an error opening or reading the file | Projection initialization fails. |
+
+An authentication failure never switches methods. Check Windows CE time if the log says `certificate expired` or `certificate not yet valid`. These messages can also indicate a certificate outside its validity period.
+
+The phone can subscribe to night mode (type 10) and driving restrictions (type 13). Each new receiver starts with `RTAA_DRIVING_RESTRICTED` (27). RT acknowledges a driving subscription and sends one report. Voice remains available. There is no validated parked signal. Trip averages, zero speed and the parking display never relax restrictions. Any future parked-state provider must return to 27 on missing or ambiguous data.
 
 ## Boot in QEMU
 
-Use [MediaNav Lab at d18eb22](https://github.com/guilhem/medianav-lab/tree/d18eb222362c53f45b276e1f396d5074ec3af4ac) and its [private 9.1.3 fixture](https://github.com/guilhem/medianav-lab/blob/d18eb222362c53f45b276e1f396d5074ec3af4ac/docs/appmain.md#reproduce-the-boot). The host needs Python 3.10+, OpenSSL, x264, FFmpeg with MP3 and WMA encoding, mtools and sfdisk. Set `IMAGE` to the local CE kernel and `SIM` to the private simulator directory. Use absolute paths. For the standard private workspace layout, run
+Use [MediaNav Lab at d18eb22](https://github.com/guilhem/medianav-lab/tree/d18eb222362c53f45b276e1f396d5074ec3af4ac) and its [private 9.1.3 fixture](https://github.com/guilhem/medianav-lab/blob/d18eb222362c53f45b276e1f396d5074ec3af4ac/docs/appmain.md#reproduce-the-boot). The host needs Python 3.10+, OpenSSL with `x509 -not_before` and `-not_after`, x264, FFmpeg with MP3 and WMA encoding, mtools and sfdisk. Set `IMAGE` to the local CE kernel and `SIM` to the private simulator directory. Use absolute paths. For the standard private workspace layout, run
 
 ```sh
 make test-appmain LAB=../medianav-lab \
@@ -55,9 +77,11 @@ make test-appmain LAB=../medianav-lab \
 
 [The test adapter](../tests/emulator.py) stages the original manager, the dashboard and temporary credentials on disposable disks. No physical car, hardware USB port or Google-issued phone certificate is involved.
 
-The first projection boot checks that audio commands stay disabled. A separate boot enables [manager controls](audio.md) with a fixture-only marker and checks the simulated tuner and USB playback.
+- [Trust checks](../tests/trust.py) reject a self-signed phone with valid dates, expired and future certificates, a mismatched pin, malformed pin files and a missing or substituted root. Without a receiver identity, Android Auto stays disabled while CE can still list USB music.
+- [Phone checks](../tests/tuner.py) require a positive subscription acknowledgement and a single value of 27, including after a USB reconnect. The firmware owns this expectation independently of the lab's unrestricted test.
+- The first successful projection boot checks that audio commands stay disabled. A separate boot enables [manager controls](audio.md) with a fixture-only marker and checks the simulated tuner and USB playback.
 
-Look for `PASS: AppMain boot` on both runs and a successful Make exit. Make compares both overlay files against their inputs. Inspect `build/appmain-*.ppm`, `build/audio-*.ppm` and `build/feature-*.ppm` for screenshots.
+Look for `PASS: driving remains restricted (27) after a USB reconnection` and a successful Make exit. Make compares all three overlay files against their inputs. Inspect `build/appmain-*.ppm`, `build/audio-*.ppm` and `build/feature-*.ppm` for screenshots.
 
 ## Component licenses
 
