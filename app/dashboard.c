@@ -6,20 +6,23 @@
 Dashboard ui;
 const Palette *p;
 
-enum Icon { HOUSE, RECEIVER, PLAYER, SUN, SPEAKER, PAUSE, RIGHT, MARK };
 static const Palette night = {
-    RGB(12, 21, 28), RGB(22, 38, 49), RGB(32, 52, 65), RGB(50, 72, 83),
-    RGB(245, 249, 250), RGB(172, 194, 203), RGB(111, 240, 204), RGB(37, 70, 72),
-    RGB(10, 39, 37), RGB(255, 195, 106),
+    .base = RGB(7, 15, 29), .surface = RGB(20, 34, 54), .raised = RGB(35, 54, 80),
+    .edge = RGB(52, 73, 99), .ink = RGB(241, 247, 255), .low = RGB(174, 193, 219),
+    .accent = RGB(126, 193, 255), .tint = RGB(24, 58, 97), .on_accent = RGB(5, 28, 57),
+    .caution = RGB(255, 195, 106), .disabled = RGB(116, 137, 161),
+    .good = RGB(91, 222, 181), .danger = RGB(255, 126, 135), .bar = RGB(14, 26, 43),
 };
 static const Palette day = {
-    RGB(230, 238, 241), RGB(251, 253, 253), RGB(231, 240, 243), RGB(198, 215, 221),
-    RGB(21, 42, 52), RGB(63, 88, 100), RGB(12, 100, 84), RGB(218, 237, 232),
-    RGB(255, 255, 255), RGB(149, 77, 9),
+    .base = RGB(234, 240, 249), .surface = RGB(255, 255, 255), .raised = RGB(218, 231, 248),
+    .edge = RGB(198, 211, 231), .ink = RGB(14, 32, 59), .low = RGB(65, 87, 116),
+    .accent = RGB(21, 78, 201), .tint = RGB(223, 236, 255), .on_accent = RGB(255, 255, 255),
+    .caution = RGB(145, 70, 0), .disabled = RGB(100, 119, 144),
+    .good = RGB(0, 112, 82), .danger = RGB(184, 32, 55), .bar = RGB(255, 255, 255),
 };
 
 static const char *const pages[] = {"Accueil", "Radio", "Médias", "Réglages"};
-static const enum Icon nav_icons[] = {HOUSE, RECEIVER, PLAYER, SUN};
+static const enum Icon nav_icons[] = {HOUSE, RECEIVER, MUSIC, SLIDERS};
 
 enum PhoneIndicator { IDLE, BUSY, ONLINE, WARNING };
 static const struct PhoneStatus {
@@ -39,77 +42,6 @@ static const struct PhoneStatus {
     [LAB_PHONE_ERROR] = {WARNING, "Indisponible", "Redémarrez l'application.", 0, LAB_NONE},
 };
 
-static void icon(enum Icon symbol, int x, int y, Color color)
-{
-    switch (symbol) {
-    case HOUSE:
-        line(x - 10, y, x, y - 9, 2, color);
-        line(x, y - 9, x + 10, y, 2, color);
-        line(x - 7, y, x - 7, y + 8, 2, color);
-        line(x + 7, y, x + 7, y + 8, 2, color);
-        line(x - 7, y + 8, x + 7, y + 8, 2, color);
-        break;
-    case RECEIVER:
-        line(x - 8, y - 4, x + 6, y - 10, 2, color);
-        line(x - 10, y - 3, x + 10, y - 3, 2, color);
-        line(x - 10, y + 8, x + 10, y + 8, 2, color);
-        line(x - 10, y - 3, x - 10, y + 8, 2, color);
-        line(x + 10, y - 3, x + 10, y + 8, 2, color);
-        line(x + 1, y + 2, x + 6, y + 2, 2, color);
-        disk(x - 5, y + 2, 2, color);
-        break;
-    case PLAYER:
-        ring(x, y, 11, 2, color);
-        line(x - 3, y - 4, x - 3, y + 4, 2, color);
-        line(x - 3, y - 4, x + 4, y, 2, color);
-        line(x - 3, y + 4, x + 4, y, 2, color);
-        break;
-    case SUN:
-        ring(x, y, 6, 2, color);
-        line(x, y - 11, x, y - 9, 2, color);
-        line(x, y + 9, x, y + 11, 2, color);
-        line(x - 11, y, x - 9, y, 2, color);
-        line(x + 9, y, x + 11, y, 2, color);
-        line(x - 8, y - 8, x - 7, y - 7, 2, color);
-        line(x + 8, y + 8, x + 7, y + 7, 2, color);
-        line(x - 8, y + 8, x - 7, y + 7, 2, color);
-        line(x + 8, y - 8, x + 7, y - 7, 2, color);
-        break;
-    case SPEAKER:
-        line(x - 10, y - 4, x - 6, y - 4, 2, color);
-        line(x - 10, y + 4, x - 6, y + 4, 2, color);
-        line(x - 10, y - 4, x - 10, y + 4, 2, color);
-        line(x - 6, y - 4, x, y - 9, 2, color);
-        line(x - 6, y + 4, x, y + 9, 2, color);
-        line(x, y - 9, x, y + 9, 2, color);
-        line(x + 5, y - 5, x + 9, y - 2, 2, color);
-        line(x + 9, y - 2, x + 9, y + 2, 2, color);
-        line(x + 9, y + 2, x + 5, y + 5, 2, color);
-        break;
-    case PAUSE:
-        ring(x, y, 11, 2, color);
-        line(x - 3, y - 4, x - 3, y + 4, 2, color);
-        line(x + 3, y - 4, x + 3, y + 4, 2, color);
-        break;
-    case RIGHT:
-        line(x - 8, y, x + 7, y, 2, color);
-        line(x + 2, y - 5, x + 7, y, 2, color);
-        line(x + 2, y + 5, x + 7, y, 2, color);
-        break;
-    case MARK:
-        round_fill((LabRect){x - 11, y + 1, 5, 8}, 2, color);
-        round_fill((LabRect){x - 2, y - 4, 5, 13}, 2, color);
-        round_fill((LabRect){x + 7, y - 9, 5, 18}, 2, color);
-        break;
-    }
-}
-
-void panel(LabRect r)
-{
-    round_fill(r, 18, p->edge);
-    round_fill((LabRect){r.x + 1, r.y + 1, r.width - 2, r.height - 2}, 17, p->surface);
-}
-
 static Color phone_color(void)
 {
     switch (phones[ui.phone].indicator) {
@@ -117,9 +49,21 @@ static Color phone_color(void)
         return p->caution;
     case IDLE:
         return p->low;
+    case ONLINE:
+        return p->good;
     default:
         return p->accent;
     }
+}
+
+const char *phone_status(void)
+{
+    return phones[ui.phone].status;
+}
+
+const char *phone_hint(void)
+{
+    return phones[ui.phone].hint;
 }
 
 const char *number(char *end, int value)
@@ -140,13 +84,20 @@ void lab_reset(void)
                      .volume = 6, .unmuted = 6, .minutes = -1};
     blue_reset(&ui.bluetooth, BLUE_ABSENT);
     micom_audio(&ui.audio, NULL, 0);
-    trip_read(&ui.trip, NULL, 0);
+    ui.temperature = TEMP_UNKNOWN << 8;
+    vehicle_read(&ui.vehicle, NULL, 0);
 }
 
 void lab_set_phone(enum LabPhone phone, unsigned keys, enum LabPlayback playback)
 {
-    if (phone != LAB_PHONE_STORAGE && (ui.page == TRACKS || ui.page == VIDEO))
-        ui.page = MEDIA;
+    if (ui.phone != phone || (ui.press.action == LAB_PLAY_PAUSE && ui.playback != playback))
+        lab_cancel();
+    if (phone != LAB_PHONE_STORAGE) {
+        if (ui.page == TRACKS || ui.page == VIDEO)
+            ui.page = MEDIA;
+        if (ui.before_call == TRACKS || ui.before_call == VIDEO)
+            ui.before_call = MEDIA;
+    }
     ui.phone = (unsigned)phone < sizeof phones / sizeof *phones ? (phone ? phone : LAB_PHONE_UNPLUGGED) : LAB_PHONE_ERROR;
     ui.connected = phone == LAB_PHONE_READY || phone == LAB_PHONE_WAITING || phone == LAB_PHONE_RETRY;
     if (!ui.connected)
@@ -157,8 +108,11 @@ void lab_set_phone(enum LabPhone phone, unsigned keys, enum LabPlayback playback
 
 void lab_set_phone_info(const LabPhoneInfo *info)
 {
-    if (ui.connected)
+    if (ui.connected) {
+        if (ui.info.call != info->call)
+            lab_cancel();
         ui.info = *info;
+    }
 }
 
 static const char *call_status(void)
@@ -177,14 +131,16 @@ void lab_set_player(enum LabPlayer player)
 
 int lab_volume(void) { return ui.volume; }
 int lab_silent(void) { return ui.standby || ui.muted; }
-int lab_night(void) { return ui.theme ? ui.theme == 2 : ui.lights != 1; }
+int lab_night(void) { return ui.theme ? ui.theme == 2 : (ui.vehicle.flags & MICOM_LIGHTS) != 0; }
 int lab_standby(void) { return ui.standby || ui.dark; }
 
-int lab_set_lights(int on)
+int lab_set_banner(int visible)
 {
-    if (on < 0 || ui.lights == 1 + !!on)
+    if (ui.banner == visible)
         return 0;
-    ui.lights = 1 + !!on;
+    if (ui.press.bounds.y < 88)
+        lab_cancel();
+    ui.banner = visible;
     return 1;
 }
 
@@ -223,28 +179,37 @@ void lab_micom_event(unsigned code, unsigned value)
     ui.code = code;
     ui.value = value;
     if (code == 0xc9) {
-        ui.has_temperature = 1;
         ui.temperature = value;
     } else if (code == 0x74 && value <= 1)
         ui.muted = value;
     else if (code == 0x70 || code == 0x71) {
+        lab_cancel();
         ui.standby = code == 0x70;
         ui.dark = 0;
     }
 }
 
-int lab_set_trip(const Trip *trip)
+int lab_set_vehicle(const Vehicle *vehicle)
 {
-    if (!memcmp(&ui.trip, trip, sizeof *trip))
+    int flags = ui.vehicle.flags;
+    int lost = vehicle->flags < 0 && vehicle_outside(ui.temperature) != TEMP_UNKNOWN;
+    if (!lost && !memcmp(&ui.vehicle, vehicle, sizeof *vehicle))
         return 0;
-    ui.trip = *trip;
-    return ui.page == TRIP || ui.page == ECO;
+    ui.vehicle = *vehicle;
+    if (lost)
+        ui.temperature = TEMP_UNKNOWN << 8;
+    return lost || flags != vehicle->flags || ui.page == VEHICLE || ui.page == SENSORS ||
+           ui.page == TRIP || ui.page == ECO;
 }
 
 int lab_set_audio(const MicomAudio *a, int enabled, int status)
 {
     if (ui.enabled == enabled && ui.status == status && !memcmp(&ui.audio, a, sizeof *a))
         return 0;
+    if (a->source != ui.audio.source || a->band != ui.audio.band ||
+        (ui.press.action == LAB_RECALL && (memcmp(a->name, ui.audio.name, sizeof a->name) ||
+                                           memcmp(a->frequency, ui.audio.frequency, sizeof a->frequency))))
+        lab_cancel();
     if (a->source < 0)
         ui.restore = ui.muted = 0;
     if (a->volume > 0)
@@ -257,8 +222,16 @@ int lab_set_audio(const MicomAudio *a, int enabled, int status)
     return 1;
 }
 
+static int vehicle_page(enum Page page)
+{
+    return page == VEHICLE || page == TRIP || page == ECO || page == SENSORS;
+}
+
 static void go(enum Page page)
 {
+    lab_cancel();
+    if (page == BLUETOOTH || (vehicle_page(page) && !vehicle_page(ui.page)))
+        ui.origin = ui.page;
     ui.page = page;
     ui.saving = ui.scroll = 0;
 }
@@ -272,11 +245,13 @@ void lab_show_radio(void)
 typedef struct {
     LabControl control;
     int action, arg;
+    enum Icon symbol;
+    enum ButtonStyle style;
 } Button;
 static Button buttons[24];
 static int count;
 
-void button(LabRect r, const char *label, int action, int arg, int selected)
+void control(LabRect r, const char *label, int action, int arg, int selected, enum Icon symbol, enum ButtonStyle style)
 {
     if (count < (int)(sizeof buttons / sizeof *buttons)) {
         if (action >= LAB_SOURCE && action <= LAB_MORE) {
@@ -287,24 +262,39 @@ void button(LabRect r, const char *label, int action, int arg, int selected)
         unsigned value;
         if (action == LAB_BLUE_COMMAND && !blue_command(&ui.bluetooth, arg, &value))
             action = LAB_NONE;
-        buttons[count++] = (Button){{r, label, selected}, action, arg};
+        buttons[count++] = (Button){{r, label, selected}, action, arg, symbol, style};
     }
+}
+
+void icon_button(LabRect r, const char *label, int action, int arg, int selected, enum Icon symbol)
+{
+    control(r, label, action, arg, selected, symbol, NORMAL);
+}
+
+void button(LabRect r, const char *label, int action, int arg, int selected)
+{
+    icon_button(r, label, action, arg, selected, NONE);
 }
 
 static int tab(void)
 {
     if (ui.page == CALL)
         return -1;
-    if (ui.page == TRACKS || ui.page == VIDEO)
+    if (vehicle_page(ui.page))
+        return ui.origin == SETTINGS ? SETTINGS : HOME;
+    if (ui.page == TRACKS || ui.page == VIDEO || (ui.page == BLUETOOTH && ui.origin == MEDIA))
         return MEDIA;
     if (ui.page == PRESETS || ui.page == STATIONS)
         return RADIO;
     return ui.page < TABS ? ui.page : SETTINGS;
 }
 
-static int video(void)
+void back_button(void)
 {
-    return !ui.connected && ui.player != LAB_NO_PLAYER;
+    int parent = tab();
+    if (ui.page == BLUETOOTH && ui.origin == SYSTEM)
+        parent = SYSTEM;
+    icon_button((LabRect){24, 88, 140, 52}, "Retour", GO, parent, -1, BACK);
 }
 
 int lab_bluetooth_source(void)
@@ -312,7 +302,7 @@ int lab_bluetooth_source(void)
     return ui.audio.source == 5;
 }
 
-static int bluetooth_music(void)
+int bluetooth_music(void)
 {
     return lab_bluetooth_source() && ui.bluetooth.status != BLUE_ABSENT;
 }
@@ -321,43 +311,11 @@ static void call_layout(void)
 {
     enum BlueCall call = ui.bluetooth.call;
     if (call == BLUE_RINGING) {
-        button((LabRect){44, 236, 346, 112}, "Répondre", LAB_BLUE_COMMAND, BLUE_ANSWER, 1);
-        button((LabRect){410, 236, 346, 112}, "Refuser", LAB_BLUE_COMMAND, BLUE_REJECT, -1);
+        icon_button((LabRect){48, 249, 344, 110}, "Répondre", LAB_BLUE_COMMAND, BLUE_ANSWER, 1, HANDSET);
+        icon_button((LabRect){408, 249, 344, 110}, "Refuser", LAB_BLUE_COMMAND, BLUE_REJECT, -1, HANGUP);
     } else if (call == BLUE_DIALING || call == BLUE_TALKING) {
-        button((LabRect){44, 236, 712, 112}, "Raccrocher", LAB_BLUE_COMMAND, BLUE_HANGUP, 1);
+        icon_button((LabRect){48, 249, 704, 110}, "Raccrocher", LAB_BLUE_COMMAND, BLUE_HANGUP, -1, HANGUP);
     }
-}
-
-static void media_layout(void)
-{
-    if (bluetooth_music()) {
-        button((LabRect){44, 236, 204, 112}, "Précédent", LAB_BLUE_COMMAND, BLUE_PREVIOUS, -1);
-        button((LabRect){258, 236, 284, 112}, "Lecture / pause", LAB_BLUE_COMMAND, BLUE_TOGGLE, 1);
-        button((LabRect){552, 236, 204, 112}, "Suivant", LAB_BLUE_COMMAND, BLUE_NEXT, -1);
-        return;
-    }
-    if (ui.phone == LAB_PHONE_STORAGE && ui.page != VIDEO)
-        return usb_layout();
-    if (video()) {
-        if (ui.page == VIDEO)
-            button((LabRect){315, 106, 157, 52}, "Musique", GO, MEDIA, -1);
-        button((LabRect){46, 276, 197, 66}, "Lire la vidéo", ui.mkv ? LAB_PLAY_MKV : LAB_PLAY_AVI, 0, 1);
-        button((LabRect){536, 276, 104, 66}, "AVI", VIDEO_FORMAT, 0, !ui.mkv);
-        button((LabRect){650, 276, 104, 66}, "MKV", VIDEO_FORMAT, 1, ui.mkv);
-        return;
-    }
-    if (ui.connected) {
-        static const char *const labels[] = {"Précédent", "Lecture / pause", "Suivant"};
-        for (int i = 0; i < 3; i++)
-            if (ui.phone_keys & (1u << i))
-                button((LabRect){46 + 132 * i + (i == 2 ? 43 : 0), 276, i == 1 ? 167 : 124, 66},
-                       labels[i], LAB_PREVIOUS + i, 0, i == 1);
-        if (ui.phone_keys & 8)
-            button((LabRect){310, 112, 166, 52}, "Navigation", LAB_NAVIGATION, 0, -1);
-        button((LabRect){636, 164, 118, 54}, ui.volume ? "Couper" : "Rétablir", PHONE_MUTE, 0, !ui.volume);
-    }
-    button((LabRect){536, 276, 104, 66}, "-", ui.volume ? GAIN : LAB_NONE, -1, -1);
-    button((LabRect){650, 276, 104, 66}, "+", ui.volume < 10 ? GAIN : LAB_NONE, 1, -1);
 }
 
 static void layout(void)
@@ -369,19 +327,30 @@ static void layout(void)
         return;
     }
     for (int i = 0; i < TABS; i++)
-        button((LabRect){30 + 188 * i, 397, 176, 54}, pages[i], i == RADIO ? OPEN_RADIO : GO, i, tab() == i);
-    button((LabRect){652, 19, 124, 54}, "Veille", DARK, 1, -1);
+        control((LabRect){12 + 194 * i, 399, 194, 77}, pages[i], i == RADIO ? OPEN_RADIO : GO,
+                    i, tab() == i, nav_icons[i], TAB);
     const struct PhoneStatus *phone = &phones[ui.phone];
-    if (ui.bluetooth.call) {
-        if (ui.page != CALL)
-            button((LabRect){435, 19, 198, 54}, "Appel", GO, CALL, 1);
-    } else if (phone->action)
-        button((LabRect){435, 19, 198, 54}, call_status() ? call_status() : phone->button, phone->action, 0, 1);
+    if (!ui.banner) {
+        icon_button((LabRect){644, 14, 132, 60}, "Veille", DARK, 1, -1, POWER);
+        if (ui.bluetooth.call) {
+            if (ui.page != CALL)
+                icon_button((LabRect){432, 14, 200, 60}, "Appel", GO, CALL, 1, HANDSET);
+        } else if (phone->action)
+            icon_button((LabRect){432, 14, 200, 60}, call_status() ? call_status() : phone->button,
+                        phone->action, 0, 1, call_status() ? HANDSET : PHONE);
+    }
     switch (ui.page) {
     case HOME:
-        button((LabRect){24, 94, 368, 220}, "Radio FM", OPEN_RADIO, 0, -1);
+        control((LabRect){24, 88, 370, 224}, "Radio FM", OPEN_RADIO, 0, -1, NONE, AREA);
         if (phone->action)
-            button((LabRect){408, 94, 368, 220}, "Android Auto", phone->action, 0, -1);
+            control((LabRect){406, 88, 370, 224}, "Android Auto", phone->action, 0, -1, NONE, AREA);
+        control((LabRect){24, 324, 752, 59}, "Véhicule", GO, VEHICLE, -1, NONE, AREA);
+        break;
+    case VEHICLE:
+    case SENSORS:
+    case TRIP:
+    case ECO:
+        vehicle_layout();
         break;
     case RADIO:
     case PRESETS:
@@ -451,15 +420,60 @@ static LabRequest activate(int action, int arg)
     return (LabRequest){0};
 }
 
-LabRequest lab_tap(int x, int y)
+static int inside(LabRect r, int x, int y)
 {
+    return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+}
+
+int lab_cancel(void)
+{
+    int active = ui.press.action != LAB_NONE;
+    ui.press.action = LAB_NONE;
+    return active;
+}
+
+int lab_press(int x, int y)
+{
+    int changed = lab_cancel();
     layout();
     for (int i = 0; i < count; ++i) {
-        LabRect r = buttons[i].control.bounds;
-        if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
-            return activate(buttons[i].action, buttons[i].arg);
+        const Button *b = buttons + i;
+        if (b->action && inside(b->control.bounds, x, y)) {
+            ui.press.bounds = b->control.bounds;
+            ui.press.action = b->action;
+            ui.press.arg = b->arg;
+            return 1;
+        }
     }
-    return (LabRequest){0};
+    return changed;
+}
+
+int lab_move(int x, int y)
+{
+    return !inside(ui.press.bounds, x, y) && lab_cancel();
+}
+
+/* Never transfer a press to a new control when the layout or availability changes. */
+static int pressed_button(void)
+{
+    for (int i = 0; i < count; ++i) {
+        const Button *b = buttons + i;
+        if (b->action == ui.press.action && b->arg == ui.press.arg &&
+            !memcmp(&b->control.bounds, &ui.press.bounds, sizeof(LabRect)))
+            return 1;
+    }
+    return 0;
+}
+
+LabRequest lab_release(int x, int y)
+{
+    if (!ui.press.action)
+        return (LabRequest){0};
+    layout();
+    int action = ui.press.action;
+    int valid = inside(ui.press.bounds, x, y) && pressed_button();
+    lab_cancel();
+    return valid ? activate(action, ui.press.arg) : (LabRequest){0};
 }
 
 LabRequest lab_key(unsigned key, int projected)
@@ -493,6 +507,7 @@ LabRequest lab_key(unsigned key, int projected)
                 for (int i = 0; i < n; ++i) {
                     index = (index + step + n) % n;
                     if (index != current && ui.audio.name[base + index][0]) {
+                        lab_cancel();
                         if (!presets)
                             ui.scroll = index / 9;
                         return (LabRequest){LAB_RECALL, base + index};
@@ -521,168 +536,107 @@ LabRequest lab_key(unsigned key, int projected)
     return (LabRequest){0};
 }
 
-void centered(LabRect r, enum Font face, const char *label, Color ink)
-{
-    int width = text_width(face, label);
-    if (width > r.width - 8) {
-        face = CAPTION;
-        width = text_width(face, label);
-    }
-    int baseline = r.y + r.height / 2 + (face == DISPLAY ? 16 : face == TITLE ? 10 : 6);
-    if (width > r.width - 8)
-        text_line(r.x + 4, baseline, r.width - 8, face, label, ink);
-    else
-        text(r.x + (r.width - width) / 2, baseline, face, label, ink);
-}
-
 static void header(void)
 {
-    char time[9];
-    clock_label(time);
-    round_fill((LabRect){24, 21, 49, 49}, 13, p->tint);
-    icon(MARK, 48, 45, p->accent);
-    text(89, 44, TITLE, "Media Nav", p->ink);
-    text(90, 68, BODY, "Android Auto", p->low);
-    disk(211, 62, 4, phone_color());
-    text(225, 68, BUTTON, phones[ui.phone].status, phone_color());
-    centered((LabRect){263, 16, 161, 33}, ui.twelve ? BUTTON : TITLE, time, p->ink);
-    if ((unsigned)ui.info.battery <= 100) {
-        char level[12] = {0};
-        level[10] = '%';
-        centered((LabRect){350, 50, 79, 24}, BUTTON, number(level + 10, ui.info.battery),
-                 ui.info.battery < 15 ? p->caution : p->low);
-    }
-    panel((LabRect){24, 391, 752, 67});
-}
-
-static void media_draw(void)
-{
-    if (bluetooth_music()) {
-        panel((LabRect){24, 94, 752, 274});
-        text(46, 128, CAPTION, "AUDIO BLUETOOTH", p->accent);
-        text(46, 180, DISPLAY, "Musique du téléphone", p->ink);
-        text(47, 216, BODY, ui.bluetooth.remote == 1 ? "Lecteur connecté." :
-             "Aucun lecteur Bluetooth connecté.", p->low);
+    fill((LabRect){0, 395, LAB_WIDTH, 85}, p->bar);
+    fill((LabRect){0, 395, LAB_WIDTH, 1}, p->edge);
+    if (ui.banner) {
+        vehicle_banner();
         return;
     }
-    if (ui.phone == LAB_PHONE_STORAGE && ui.page != VIDEO)
-        return usb_draw();
-    panel((LabRect){24, 94, 474, 274});
-    panel((LabRect){514, 94, 262, 274});
-    if (video()) {
-        text(46, 128, CAPTION, "MÉDIAS", p->accent);
-        text(46, 192, DISPLAY, "Vidéo USB", p->ink);
-        text(47, 229, BODY, ui.player == LAB_USB_MISSING ? "Vidéo USB introuvable." :
-                            ui.player == LAB_PLAYER_ERROR ? "Échec de la lecture." :
-                            "Fichier à la racine de la clé.", p->low);
-        text(536, 128, CAPTION, "FICHIER SUR LA CLÉ", p->accent);
-        text(536, 172, TITLE, ui.mkv ? "video.mkv" : "video.avi", p->ink);
-        return;
-    }
-    text(46, 128, CAPTION, "MÉDIAS DU TÉLÉPHONE", p->accent);
-    if (ui.info.title[0] || ui.info.artist[0]) {
-        text_line(46, 191, 427, TITLE, ui.info.title[0] ? ui.info.title : "Android Auto", p->ink);
-        text_line(47, 219, 427, BODY, ui.info.artist, p->low);
+    int section = tab();
+    int car = vehicle_page(ui.page);
+    const char *name = car ? "Véhicule" : ui.page == CALL ? "Téléphone" :
+                       ui.page == BLUETOOTH ? "Bluetooth" : section == HOME ? "Media Nav" : pages[section];
+    enum Icon symbol = car ? CAR : ui.page == CALL ? HANDSET : ui.page == BLUETOOTH ? BT :
+                       section == HOME ? MARK : nav_icons[section];
+    round_fill((LabRect){24, 19, 50, 50}, 15, p->accent);
+    icon(symbol, 49, 44, p->on_accent);
+    if (ui.page == TRIP || ui.page == ECO) {
+        text(88, 40, TITLE, name, p->ink);
+        text(88, 64, CAPTION, "Trajet non daté", p->low);
     } else
-        text(46, 209, DISPLAY, "Android Auto", p->ink);
-    text(47, 248, BODY, !ui.connected ? phones[ui.phone].hint : ui.phone == LAB_PHONE_WAITING ?
-         "Reprise en cours..." : ui.playback == LAB_PLAYING ? "En lecture" :
-         ui.playback == LAB_PAUSED ? "En pause" : ui.playback == LAB_STOPPED ? "Arrêt" :
-         "État non communiqué.", p->low);
-    if (ui.connected && !(ui.phone_keys & 7))
-        text(47, 314, BODY, "Commandes indisponibles.", p->low);
-    text(536, 128, CAPTION, ui.save_error ? "NON ENREGISTRÉ" :
-         ui.connected ? "AUDIO TÉLÉPHONE" : "VOLUME À LA REPRISE", ui.save_error ? p->caution : p->accent);
-    char digits[12] = "";
-    text(536, 211, DISPLAY, number(digits + 11, ui.volume), p->ink);
-    for (int i = 0; i < 10; ++i)
-        round_fill((LabRect){536 + 22 * i, 243, 20, 6}, 3, i < ui.volume ? p->accent : p->edge);
-}
+        text(88, 53, TITLE, name, p->ink);
 
-static void tile(int x, const char *title, const char *hint, const char *button)
-{
-    panel((LabRect){x, 94, 368, 220});
-    round_fill((LabRect){x + 24, 114, 58, 58}, 16, p->tint);
-    text(x + 23, 221, DISPLAY, title, p->ink);
-    text(x + 25, 252, BODY, hint, p->low);
-    if (button) {
-        round_fill((LabRect){x + 20, 268, 328, 34}, 12, p->accent);
-        text(x + 36, 291, BUTTON, button, p->on_accent);
-        icon(RIGHT, x + 326, 285, p->on_accent);
+    char time[9], digits[12] = "";
+    clock_label(time);
+    centered((LabRect){224, 16, 116, 56}, ui.twelve ? BUTTON : TITLE, time, p->ink);
+    if ((unsigned)ui.info.battery <= 100) {
+        digits[10] = '%';
+        Color color = ui.info.battery < 15 ? p->caution : p->low;
+        round_fill((LabRect){344, 36, 23, 16}, 4, color);
+        fill((LabRect){367, 41, 2, 6}, color);
+        fill((LabRect){346, 38, 19, 12}, p->base);
+        fill((LabRect){348, 40, 15 * ui.info.battery / 100, 8}, color);
+        text(376, 50, BUTTON, number(digits + 10, ui.info.battery), color);
+    } else if (ui.audio.volume >= 0) {
+        int mute = ui.muted || !ui.audio.volume;
+        icon(mute ? MUTE : SPEAKER, 360, 44, mute ? p->caution : p->low);
+        text(381, 50, BUTTON, number(digits + 11, ui.audio.volume), p->low);
     }
-}
-
-static void hexadecimal(char *dst, unsigned value, int width)
-{
-    while (width) {
-        dst[--width] = "0123456789ABCDEF"[value & 15];
-        value >>= 4;
+    if (!phones[ui.phone].action && !lab_bluetooth_call()) {
+        int usb = ui.phone == LAB_PHONE_STORAGE;
+        fill((LabRect){432, 26, 1, 36}, p->edge);
+        icon(usb ? USB : PHONE, 459, 44, phone_color());
+        text(482, 39, CAPTION, usb ? "Port USB" : "Android Auto", p->low);
+        text(482, 61, BUTTON, phones[ui.phone].status, phone_color());
     }
-}
-
-static void notification(void)
-{
-    panel((LabRect){24, 324, 752, 59});
-    text(44, 347, CAPTION, "NOTIFICATION MICOM", p->accent);
-    if (!ui.theme && ui.lights) {
-        text(612, 347, CAPTION, "MODE AUTO", p->accent);
-        text(612, 371, BUTTON, ui.lights == 2 ? "Thème nuit" : "Thème jour", p->ink);
-    }
-    if (!ui.seen) {
-        text(44, 371, BODY, "Aucune notification reçue.", p->low);
-        return;
-    }
-    char code[] = "0x8064  code 0x0000";
-    char value[] = "valeur 0x00000000";
-    int width = ui.code > 0xff ? 4 : 2;
-    hexadecimal(code + 15, ui.code, width);
-    code[15 + width] = 0;
-    hexadecimal(value + 9, ui.value, 8);
-    text(44, 371, BODY, code, p->ink);
-    text(262, 371, BODY, value, p->low);
-    if (!ui.has_temperature)
-        return;
-    text(428, 347, CAPTION, "TEMPÉRATURE", p->accent);
-    /* The unit is the low byte, the signed temperature is above it. */
-    int temperature = (int)ui.temperature >> 8;
-    if (temperature == 0x1a2) {
-        text(428, 371, BUTTON, "Indisponible", p->ink);
-        return;
-    }
-    char digits_end[12] = "";
-    const char *label = number(digits_end + 11, temperature);
-    text(428, 371, BUTTON, label, p->ink);
-    int x = 428 + text_width(BUTTON, label);
-    disk(x + 8, 361, 3, p->ink); /* The font has no degree sign. */
-    disk(x + 8, 361, 1, p->surface);
-    text(x + 15, 371, BUTTON, (ui.temperature & 255) == 2 ? "F" : "C", p->ink);
 }
 
 static void home(void)
 {
-    /* Without a projection adapter there is no phone to report. */
-    const struct PhoneStatus *phone = &phones[ui.phone ? ui.phone : LAB_PHONE_UNPLUGGED];
-    tile(24, "Radio FM", "FM, AM, mémoires et sources.", "Voir la radio");
-    icon(RECEIVER, 77, 143, p->accent);
-    tile(408, "Android Auto", call_status() ? call_status() : phone->hint,
-         phone->action ? phone->button : 0);
-    round_fill((LabRect){450, 128, 18, 30}, 4, p->accent);
-    round_fill((LabRect){452, 132, 14, 21}, 2, p->tint);
-    Color color = ui.phone ? phone_color() : p->low;
-    disk(507, 143, 4, color);
-    text(520, 149, BUTTON, phone->status, color);
-    notification();
+    const struct PhoneStatus *phone = phones + ui.phone;
+    const RadioStation *station = &ui.audio.station;
+    Color blue = p == &day ? p->accent : RGB(22, 56, 110);
+    Color wave = p == &day ? RGB(80, 139, 237) : RGB(45, 93, 159);
+    Color white = RGB(248, 252, 255);
+    /* A fixed illustration of a waveform, independent of the audio stream. */
+    static const unsigned char heights[] = {
+        8, 12, 24, 16, 32, 46, 28, 16, 40, 54, 72, 48, 28, 14, 24, 42, 30, 18, 8
+    };
+    round_fill((LabRect){24, 88, 370, 224}, 22, blue);
+    for (unsigned i = 0; i < sizeof heights; ++i)
+        round_fill((LabRect){182 + 10 * (int)i, 139 - heights[i] / 2, 6, heights[i]}, 3, wave);
+    round_fill((LabRect){46, 108, 54, 54}, 16, p == &day ? white : p->accent);
+    icon(RECEIVER, 73, 135, blue);
+    text(46, 215, DISPLAY, "Radio FM", white);
+    if (!ui.audio.source && !ui.audio.band && station->khz) {
+        char frequency[RADIO_LABEL];
+        radio_frequency(frequency, station->khz);
+        text(48, 248, BUTTON, frequency, white);
+        if (station->ps[0]) {
+            int x = 64 + text_width(BUTTON, frequency);
+            disk(x, 242, 2, white);
+            text(x + 16, 248, BUTTON, station->ps, white);
+        }
+    } else
+        text(48, 248, BODY, "Stations et mémoires", white);
+    text(48, 288, BUTTON, "Ouvrir la radio", white);
+    icon(RIGHT, 355, 281, white);
+
+    round_fill((LabRect){406, 88, 370, 224}, 22, p->surface);
+    round_fill((LabRect){428, 108, 54, 54}, 16, p->tint);
+    icon(PHONE, 455, 135, p->accent);
+    disk(508, 135, 4, phone_color());
+    text(522, 141, BUTTON, phone->status, phone_color());
+    text(428, 215, DISPLAY, "Android Auto", p->ink);
+    fit_text(430, 248, 324, BODY, call_status() ? call_status() : phone->hint, p->low);
+    if (phone->action) {
+        text(430, 288, BUTTON, phone->button, p->accent);
+        icon(RIGHT, 737, 281, p->accent);
+    }
+    vehicle_strip();
 }
 
 static void call_draw(void)
 {
     static const char *const titles[] = {"Appel terminé", "Appel entrant", "Appel sortant", "Appel en cours"};
-    panel((LabRect){24, 94, 752, 274});
-    text(46, 128, CAPTION, "TÉLÉPHONE BLUETOOTH", p->accent);
-    centered((LabRect){24, 134, 752, 70}, DISPLAY, titles[ui.bluetooth.call], p->ink);
+    panel((LabRect){24, 88, 752, 295});
+    captioned((LabRect){24, 107, 752, 34}, BT, BUTTON, "Bluetooth", p->accent);
+    centered((LabRect){24, 143, 752, 60}, DISPLAY, titles[ui.bluetooth.call], p->ink);
     if (ui.bluetooth.call == BLUE_TALKING)
-        centered((LabRect){24, 200, 752, 30}, BODY, ui.bluetooth.car_audio < 0 ?
-                 "Connexion audio…" : ui.bluetooth.car_audio == 0 ?
+        centered((LabRect){24, 203, 752, 32}, BODY, ui.bluetooth.car_audio < 0 ?
+                 "Connexion audio..." : ui.bluetooth.car_audio == 0 ?
                  "Son sur le téléphone" : "Son sur la voiture", p->low);
 }
 
@@ -691,45 +645,111 @@ static void draw_button(int index)
     const Button *b = buttons + index;
     LabRect r = b->control.bounds;
     int selected = b->control.selected == 1;
-    if (index < TABS) {
+    const char *label = b->control.label;
+    if (b->style == TAB) {
         if (selected)
-            round_fill(r, 12, p->tint);
-        icon(nav_icons[index], r.x + 28, r.y + 27, selected ? p->accent : p->low);
-        text(r.x + 52, r.y + 33, BUTTON, b->control.label, selected ? p->accent : p->ink);
-    } else if (ui.page != HOME || r.y < 90) {
-        Color ink = selected ? p->on_accent : b->action ? p->ink : p->low;
-        round_fill(r, 13, selected ? p->accent : r.y < 150 || ui.page == PRESETS || ui.page == STATIONS || ui.page == SETTINGS || ui.page == APPEARANCE ? p->surface : p->raised);
-        if (ui.page == PRESETS && r.y > 140) {
-            char slot[12] = "";
-            text(r.x + 11, r.y + 20, CAPTION, number(slot + 11, b->arg % RADIO_PRESETS + 1), ink);
-            r.y += 14;
-            r.height -= 14;
-        }
-        const char *label = b->control.label;
-        enum Font size = (label[0] && !label[1]) || b->action == LAB_SOURCE ||
-                         b->action == LAB_BLUE_COMMAND ? TITLE : BUTTON;
-        centered(r, size, label, ink);
+            round_fill((LabRect){r.x + 4, r.y + 7, r.width - 8, r.height - 14}, 18, p->tint);
+        captioned(r, b->symbol, BUTTON, label, selected ? p->accent : p->low);
+        if (selected)
+            round_fill((LabRect){r.x + 74, 395, 46, 4}, 2, p->accent);
+        return;
     }
+    if (b->style == AREA)
+        return; /* The page draws the entire touch surface. */
+    if (b->style == MENU) {
+        panel(r);
+        round_fill((LabRect){r.x + 16, r.y + 16, 48, 48}, 14, p->tint);
+        icon(b->symbol, r.x + 40, r.y + 40, p->accent);
+        if (selected) {
+            disk(r.x + r.width - 29, r.y + 31, 16, p->accent);
+            icon(CHECK, r.x + r.width - 29, r.y + 31, p->on_accent);
+        } else if (b->action == GO)
+            icon(FORWARD, r.x + r.width - 24, r.y + 40, p->low);
+        text(r.x + 16, r.y + r.height - 26, BUTTON, label, selected ? p->accent : p->ink);
+        return;
+    }
+
+    int disabled = !b->action && !selected;
+    Color ink = selected ? p->on_accent : disabled ? p->disabled : p->ink;
+    Color bg = selected ? p->accent : disabled ? p->base : p->raised;
+    if (!disabled && !selected && (r.y < 150 || b->style == TRACK || b->style == SLOT || b->style == STATION))
+        bg = p->surface;
+    int held = ui.press.action && inside(ui.press.bounds, r.x, r.y);
+    if (b->action == LAB_BLUE_COMMAND && ui.page == CALL) {
+        Color color = b->arg == BLUE_ANSWER ? p->good : p->danger;
+        if (held)
+            round_fill((LabRect){r.x - 4, r.y - 4, r.width + 8, r.height + 8}, 18, color);
+        bg = held ? p->surface : color;
+        ink = held ? color : p->on_accent;
+    } else if (held) {
+        bg = selected ? p->tint : p->accent;
+        ink = selected ? p->accent : p->on_accent;
+    }
+    if (disabled) {
+        round_fill(r, 14, p->edge);
+        round_fill((LabRect){r.x + 1, r.y + 1, r.width - 2, r.height - 2}, 13, bg);
+    } else
+        round_fill(r, 14, bg);
+    if (b->style == TRACK) {
+        char track[12] = "";
+        Color marker = selected || held ? ink : disabled ? p->disabled : p->accent;
+        if (selected)
+            icon(MUSIC, r.x + 26, r.y + r.height / 2, ink);
+        else
+            centered((LabRect){r.x, r.y, 52, r.height}, BUTTON, number(track + 11, b->arg + 1), marker);
+        fit_text(r.x + 52, r.y + r.height / 2 + 6, r.width - 66, BUTTON, label, ink);
+        return;
+    }
+    if (b->style == SLOT) {
+        char slot[12] = "";
+        text(r.x + 12, r.y + 20, CAPTION, number(slot + 11, b->arg + 1), selected || held ? ink : p->low);
+        r.y += 14;
+        r.height -= 14;
+    }
+    if (b->style == STATION && ui.audio.frequency[b->arg - RADIO_PRESETS][0] && ui.audio.name[b->arg][0]) {
+        centered((LabRect){r.x, r.y + 35, r.width, 30}, BODY,
+                 ui.audio.frequency[b->arg - RADIO_PRESETS], selected || held ? ink : p->low);
+        r.y += 6;
+        r.height = 32;
+    }
+    enum Font size = ui.page == CALL && b->action == LAB_BLUE_COMMAND ? TITLE : BUTTON;
+    if (b->style == SYMBOL)
+        label = "";
+    captioned(r, b->symbol, size, label, ink);
 }
 
 void lab_draw(unsigned short *pixels)
 {
     p = lab_night() ? &night : &day;
     raster_begin(pixels);
-    fill((LabRect){0, 0, LAB_WIDTH, LAB_HEIGHT}, p->base);
     if (lab_standby()) {
         char time[9];
         clock_label(time);
         fill((LabRect){0, 0, LAB_WIDTH, LAB_HEIGHT}, night.base);
-        centered((LabRect){24, 139, 752, 107}, DISPLAY, time, night.ink);
-        centered((LabRect){24, 242, 752, 64}, BODY, ui.standby ? "Poste en veille" :
+        if (ui.press.action == DARK)
+            disk(400, 150, 26, night.tint);
+        icon(POWER, 400, 150, ui.press.action == DARK ? night.accent : night.low);
+        centered((LabRect){24, 175, 752, 92}, DISPLAY, time, night.ink);
+        centered((LabRect){24, 268, 752, 48}, BODY, ui.standby ? "Poste en veille" :
                  "Touchez l'écran pour revenir", night.low);
         return;
     }
+    fill((LabRect){0, 0, LAB_WIDTH, 395}, p->base);
     layout();
     header();
+    if (ui.press.action && !pressed_button())
+        lab_cancel();
+    if (ui.press.action) {
+        LabRect r = ui.press.bounds;
+        round_fill((LabRect){r.x - 3, r.y - 3, r.width + 6, r.height + 6}, 18, p->accent);
+        round_fill((LabRect){r.x - 1, r.y - 1, r.width + 2, r.height + 2}, 16, p->base);
+    }
     switch (ui.page) {
     case HOME: home(); break;
+    case VEHICLE:
+    case SENSORS:
+    case TRIP:
+    case ECO: vehicle_draw(); break;
     case RADIO:
     case PRESETS:
     case STATIONS: radio_draw(); break;
@@ -741,4 +761,26 @@ void lab_draw(unsigned short *pixels)
     }
     for (int i = 0; i < count; ++i)
         draw_button(i);
+}
+
+char *append(char *out, const char *part)
+{
+    while (*part)
+        *out++ = *part++;
+    *out = 0;
+    return out;
+}
+
+char *append_number(char *out, int value)
+{
+    char digits[12];
+    digits[11] = 0;
+    return append(out, number(digits + 11, value));
+}
+
+char *append_two(char *out, int value)
+{
+    if (value < 10)
+        out = append(out, "0");
+    return append_number(out, value);
 }

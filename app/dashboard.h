@@ -2,7 +2,7 @@
 #pragma once
 
 #include "micom.h"
-#include "trip.h"
+#include "vehicle.h"
 #include "bluetooth.h"
 #include "local_types.h"
 
@@ -51,17 +51,20 @@ enum UsbRoute { USB_ABSENT, USB_UNAVAILABLE, USB_SELECT, USB_PENDING, USB_ROUTED
 enum UsbRoute lab_usb_route(void);
 void lab_set_usb(const LocalAudioStatus *status, const char *(*title)(int));
 int lab_set_audio(const MicomAudio *audio, int enabled, int status);
-int lab_set_trip(const Trip *trip);
+int lab_set_vehicle(const Vehicle *vehicle);
+int lab_set_banner(int visible);
 int lab_set_bluetooth(const Bluetooth *bt);
 int lab_bluetooth_call(void);
 int lab_bluetooth_ringing(void);
 int lab_bluetooth_source(void); /* MicomManager reports Bluetooth audio as the source. */
-int lab_set_lights(int on);
 int lab_set_clock(unsigned hours, unsigned minutes);
 void lab_show_radio(void);
 void lab_micom_event(unsigned code, unsigned value);
 LabRequest lab_key(unsigned key, int projected);
-LabRequest lab_tap(int x, int y);
+int lab_press(int x, int y);
+int lab_move(int x, int y);
+int lab_cancel(void);
+LabRequest lab_release(int x, int y);
 void lab_draw(unsigned short *pixels);
 int lab_control(int index, LabControl *control);
 int lab_volume(void);

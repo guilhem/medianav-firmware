@@ -96,9 +96,8 @@ int micom_poll(LabRequest request)
     HANDLE mapping = open_mapping(L"MgrMcmShm");
     const void *view = mapping ? MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, MICOM_SIZE) : NULL;
     static MicomAudio audio;
-    Trip trip;
-    int flags = micom_flags(view, MICOM_SIZE);
-    int valid_trip = trip_read(&trip, view, MICOM_SIZE);
+    Vehicle vehicle;
+    int valid = vehicle_read(&vehicle, view, MICOM_SIZE);
     enum MicomResult result = micom_audio(&audio, view, MICOM_SIZE);
     if (result == MICOM_RETRY)
         result = micom_audio(&audio, view, MICOM_SIZE);
@@ -106,19 +105,22 @@ int micom_poll(LabRequest request)
         UnmapViewOfFile(view);
     if (mapping)
         CloseHandle(mapping);
-    static int previous = -1;
     int changed = 0;
-    if (flags >= 0 && flags != previous) {
-        previous = flags;
-        int lights = !!(flags & MICOM_LIGHTS);
-        changed = lab_set_lights(lights);
-        NKDbgPrintfW(L"LAB AppMain lights=%d ignition=%d\n", lights, !!(flags & MICOM_IGNITION));
-    }
-    if (valid_trip != TRIP_RETRY && lab_set_trip(&trip)) {
-        NKDbgPrintfW(L"LAB AppMain trip distance=%d avg=%d total=%d speed=%d score=%d\n",
-                     trip.distance_tenths, trip.consumption_tenths, trip.total_tenths,
-                     trip.speed_tenths, trip.score_overall);
-        changed = 1;
+    if (valid != MICOM_RETRY) {
+        static int previous = -1;
+        if (vehicle.flags != previous) {
+            previous = vehicle.flags;
+            if (previous >= 0)
+                NKDbgPrintfW(L"LAB AppMain lights=%d ignition=%d\n",
+                             !!(previous & MICOM_LIGHTS), !!(previous & MICOM_IGNITION));
+        }
+        changed = lab_set_vehicle(&vehicle);
+        if (changed) {
+            const Trip *trip = &vehicle.trip;
+            NKDbgPrintfW(L"LAB AppMain trip distance=%d avg=%d total=%d speed=%d score=%d\n",
+                         trip->distance_tenths, trip->consumption_tenths, trip->total_tenths,
+                         trip->speed_tenths, trip->score_overall);
+        }
     }
     if (result != MICOM_RETRY)
         changed |= control(request, &audio);

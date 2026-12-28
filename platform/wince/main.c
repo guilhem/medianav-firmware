@@ -95,6 +95,7 @@ enum {
     WIDTH = 800, HEIGHT = 480,
     BI_BITFIELDS = 3, DIB_RGB_COLORS = 0, SRCCOPY = 0x00cc0020,
     WM_DESTROY = 0x0002, WM_PAINT = 0x000f, WM_CLOSE = 0x0010,
+    WM_KILLFOCUS = 0x0008, WM_CANCELMODE = 0x001f, WM_CAPTURECHANGED = 0x0215,
     WM_ERASEBKGND = 0x0014, WM_KEYDOWN = 0x0100, WM_LBUTTONDOWN = 0x0201,
     WM_LBUTTONUP = 0x0202, WM_MOUSEMOVE = 0x0200, MK_LBUTTON = 1,
     WM_TIMER = 0x0113, VK_ESCAPE = 0x1b, PLAYER_TIMER = 1, STILL_ACTIVE = 259
@@ -115,6 +116,7 @@ typedef struct {
 } LocalTime;
 IMPORT void GetLocalTime(LocalTime *);
 IMPORT int IsWindowVisible(Handle);
+IMPORT int GetWindowRect(Handle, long *);
 IMPORT Handle GetForegroundWindow(void);
 
 static int update_clock(void)
@@ -122,6 +124,20 @@ static int update_clock(void)
     LocalTime now;
     GetLocalTime(&now);
     return lab_set_clock(now.hour, now.minute);
+}
+
+/* The 9.1.3 manager paints climate and other notices in the same window.
+   Reserve its exact footprint without moving the window or interpreting its content. */
+static int update_banner(void)
+{
+    Handle manager = FindWindowW(L"MGRMCM", NULL);
+    long r[4];
+    int visible = manager && IsWindowVisible(manager) && GetWindowRect(manager, r) &&
+                  r[0] == 108 && r[1] == 16 && r[2] == 690 && r[3] == 79;
+    if (!lab_set_banner(visible))
+        return 0;
+    NKDbgPrintfW(L"LAB AppMain banner=%d\n", visible);
+    return 1;
 }
 
 static int camera_active(void)
@@ -195,6 +211,8 @@ static void refresh(void)
     int call = lab_bluetooth_ringing();
     projected = projection_draw(pixels, camera || lab_standby() || call) && !call;
     usb_update();
+    if (camera || (projected && !lab_standby()))
+        lab_cancel();
     if (camera)
         return;
     if (!projected || lab_standby())
@@ -332,32 +350,53 @@ static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lpa
     case LAB_FRAME:
         refresh();
         return 0;
+    case WM_CANCELMODE:
+    case WM_CAPTURECHANGED:
+    case WM_KILLFOCUS:
+        if (lab_cancel())
+            refresh();
+        break;
     case WM_LBUTTONUP:
     case WM_MOUSEMOVE:
     case WM_LBUTTONDOWN: {
         int x = (short)(unsigned long)lparam;
         int y = (short)((unsigned long)lparam >> 16);
-        if ((unsigned)x < WIDTH && (unsigned)y < HEIGHT) {
-            if (message == WM_MOUSEMOVE && !(wparam & MK_LBUTTON))
-                return 0;
-            int touch = message == WM_LBUTTONDOWN ? AA_TOUCH_DOWN :
-                        message == WM_LBUTTONUP ? AA_TOUCH_UP : AA_TOUCH_MOVE;
-            if (camera || (!lab_standby() && !lab_bluetooth_ringing() && projection_touch(touch, x, y)) || message != WM_LBUTTONDOWN)
-                return 0;
-            int night = lab_night(), volume = lab_volume();
-            LabRequest request = lab_tap(x, y);
-            if (lab_night() != night)
-                projection_night(lab_night());
-            if (lab_volume() != volume)
-                projection_volume();
-            dispatch(hwnd, request);
+        if (message == WM_MOUSEMOVE && !(wparam & MK_LBUTTON))
+            return 0;
+        if ((unsigned)x >= WIDTH || (unsigned)y >= HEIGHT || camera) {
+            if (lab_cancel())
+                refresh();
+            return 0;
         }
+        int touch = message == WM_LBUTTONDOWN ? AA_TOUCH_DOWN :
+                    message == WM_LBUTTONUP ? AA_TOUCH_UP : AA_TOUCH_MOVE;
+        if (!lab_standby() && !lab_bluetooth_ringing() && projection_touch(touch, x, y)) {
+            lab_cancel();
+            return 0;
+        }
+        if (message != WM_LBUTTONUP) {
+            int changed = message == WM_LBUTTONDOWN && update_banner();
+            changed |= message == WM_LBUTTONDOWN ? lab_press(x, y) : lab_move(x, y);
+            if (changed)
+                refresh();
+            return 0;
+        }
+        update_banner();
+        int night = lab_night(), volume = lab_volume();
+        LabRequest request = lab_release(x, y);
+        if (lab_night() != night)
+            projection_night(lab_night());
+        if (lab_volume() != volume)
+            projection_volume();
+        dispatch(hwnd, request);
         return 0;
     }
     case WM_TIMER:
         if (wparam == RADIO_TIMER) {
             static unsigned ticks;
-            int changed = (ticks++ & 1) ? 0 : camera_active() | poll_radio(idle);
+            int changed = update_banner();
+            if (!(ticks++ & 1))
+                changed |= camera_active() | poll_radio(idle);
             changed |= preferences_tick(0);
             changed |= usb_update();
             if (changed)

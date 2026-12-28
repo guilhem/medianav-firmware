@@ -1,13 +1,14 @@
 /* SPDX-License-Identifier: MIT */
 #include <stdint.h>
-#include "trip.h"
+#include "vehicle.h"
 
 /* Observed Media Nav Evolution 9.1.3 layout. See the MediaNav Lab CAN bus notes. */
 enum {
-    SECONDS = 0xb20, DAYS = 0xb24, CONSUMPTION_UNIT = 0xb28, DISTANCE_UNIT = 0xb2c,
+    CURRENT_SPEED = 0xb10, SECONDS = 0xb20, DAYS = 0xb24, CONSUMPTION_UNIT = 0xb28, DISTANCE_UNIT = 0xb2c,
     CONSUMPTION = 0xb30, DISTANCE = 0xb38, TOTAL = 0xb40, SPEED = 0xb48,
     ACCELERATION = 0xb50, GEAR = 0xb54, ANTICIPATION = 0xb58, OVERALL = 0xb5c,
-    FREE_DISTANCE = 0xb60, END = 0xb68
+    FREE_DISTANCE = 0xb60, START = 0xb68, PROGRAM = 0xb6c, TILT = 0xb70,
+    FRONT = 0xb72, REAR = 0xb73, END = 0xb74
 };
 
 static unsigned word(const unsigned char *p)
@@ -31,21 +32,10 @@ static int tenths(const unsigned char *p, int limit)
     return value > 0 && value < limit ? value : -1;
 }
 
-enum TripResult trip_read(Trip *out, const volatile unsigned char *map, unsigned size)
+#define AT(offset) (data + ((offset) - CURRENT_SPEED))
+
+static void decode_trip(Trip *out, const unsigned char *data)
 {
-    *out = (Trip){-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
-    if (!map || size != MICOM_SIZE)
-        return TRIP_UNAVAILABLE;
-
-    /* The manager takes no lock: sample once, then reject anything that moved. */
-    unsigned char data[END - SECONDS];
-    for (unsigned i = 0; i < sizeof data; i++)
-        data[i] = map[SECONDS + i];
-    for (unsigned i = 0; i < sizeof data; i++)
-        if (data[i] != map[SECONDS + i])
-            return TRIP_RETRY;
-#define AT(offset) (data + ((offset) - SECONDS))
-
     /* A lost trip frame sets both units out of range, so require both. */
     unsigned consumption_unit = word(AT(CONSUMPTION_UNIT));
     unsigned distance_unit = word(AT(DISTANCE_UNIT));
@@ -76,7 +66,51 @@ enum TripResult trip_read(Trip *out, const volatile unsigned char *map, unsigned
         out->score_anticipation = (int)anticipation;
         out->score_overall = (int)overall;
     }
-#undef AT
-    return out->distance_tenths >= 0 || out->duration_s >= 0 || out->score_overall >= 0
-               ? TRIP_OK : TRIP_UNAVAILABLE;
+}
+
+enum MicomResult vehicle_read(Vehicle *out, const volatile unsigned char *map, unsigned size)
+{
+    *out = (Vehicle){.trip = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+                     .flags = -1, .speed_tenths = -1, .front = -1, .rear = -1,
+                     .tilt = {TILT_UNKNOWN, TILT_UNKNOWN}, .start_minutes = -1, .start_program = -1};
+    if (!map || size != MICOM_SIZE)
+        return MICOM_UNAVAILABLE;
+
+    /* The manager takes no lock. Decode only a stable pair of samples. */
+    unsigned char data[END - CURRENT_SPEED];
+    int flags = micom_flags(map, size);
+    for (unsigned i = 0; i < sizeof data; ++i)
+        data[i] = map[CURRENT_SPEED + i];
+    for (unsigned i = 0; i < sizeof data; ++i)
+        if (data[i] != map[CURRENT_SPEED + i])
+            return MICOM_RETRY;
+    if (flags < 0 || flags != micom_flags(map, size))
+        return MICOM_RETRY;
+    out->flags = flags;
+    decode_trip(&out->trip, data);
+    if (out->trip.distance_unit >= 0)
+        out->speed_tenths = tenths(AT(CURRENT_SPEED), 6554);
+
+    unsigned minutes = word(AT(START));
+    if (minutes > 0 && minutes < 2047 && *AT(PROGRAM) < 3) {
+        out->start_minutes = (int)minutes;
+        out->start_program = *AT(PROGRAM);
+    }
+    for (int i = 0; i < 2; ++i)
+        if (*AT(TILT + i) >= 30 && *AT(TILT + i) <= 90)
+            out->tilt[i] = *AT(TILT + i) - 60;
+    /* Only the enabled flags are shared, never the obstacle distances. */
+    if (*AT(FRONT) <= 1)
+        out->front = *AT(FRONT);
+    if (*AT(REAR) <= 1)
+        out->rear = *AT(REAR);
+    return MICOM_OK;
+}
+
+int vehicle_outside(unsigned value)
+{
+    int degrees = (int)value >> 8;
+    int fahrenheit = (value & 255) == 2;
+    /* The raw outside sensor spans -40..214 C. 0x1a2 means unavailable. */
+    return degrees >= -40 && degrees <= (fahrenheit ? 417 : 214) ? degrees : TEMP_UNKNOWN;
 }

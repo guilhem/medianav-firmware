@@ -6,11 +6,12 @@ AA ?= build/medianav-android-auto
 BEARSSL ?= build/bearssl-0.6
 H264BSD ?= build/h264bsd
 
-RADIO := radio/radio.c radio/micom.c radio/trip.c
+RADIO := radio/radio.c radio/micom.c
+VEHICLE := vehicle/vehicle.c app/vehicle_page.c
 MEDIA := media/library.c media/format.c
-APP := app/dashboard.c app/raster.c app/audio.c app/mix.c app/bluetooth.c app/radio_page.c app/settings.c app/preferences.c app/usb_page.c $(RADIO)
-HEADERS := $(wildcard app/*.h radio/*.h media/*.h) third_party/font/glyphs.inc
-CFLAGS_APP := -std=c11 -O2 -Wall -Wextra -Werror -Iapp -Iradio -Imedia
+APP := app/dashboard.c app/raster.c app/widgets.c app/media_page.c app/audio.c app/mix.c app/bluetooth.c app/radio_page.c app/settings.c app/preferences.c app/usb_page.c $(RADIO) $(VEHICLE)
+HEADERS := $(wildcard app/*.h radio/*.h vehicle/*.h media/*.h) third_party/font/glyphs.inc
+CFLAGS_APP := -std=c11 -O2 -Wall -Wextra -Werror -Iapp -Iradio -Ivehicle -Imedia
 CE_TARGET := -target mipsel-pc-wince6.0-gnu -march=mips2 -ffreestanding -fno-builtin -nostdlib
 
 .DELETE_ON_ERROR:

@@ -1,10 +1,8 @@
 /* SPDX-License-Identifier: MIT */
-#ifndef RADIO_TRIP_H
-#define RADIO_TRIP_H
+#ifndef VEHICLE_H
+#define VEHICLE_H
 
 #include "micom.h"
-
-enum TripResult { TRIP_RETRY = -1, TRIP_UNAVAILABLE, TRIP_OK };
 
 /* Every field is -1 when unavailable. "_tenths" fields are the value times 10. */
 typedef struct {
@@ -20,10 +18,19 @@ typedef struct {
     int free_distance_tenths; /* Distance without consumption, in distance_unit. */
 } Trip;
 
-/* Reads a MgrMcmShm view of MICOM_SIZE bytes. Never writes to it.
-   TRIP_OK means at least one field is available. It does not mean the values are recent:
-   the mapping has no timestamp, and duration and scores can be restored from an earlier trip.
-   TRIP_RETRY means the data changed during the read; every field is then -1. */
-enum TripResult trip_read(Trip *out, const volatile unsigned char *map, unsigned size);
+/* Observations only. No value (including zero) establishes that the car is parked. */
+typedef struct {
+    Trip trip;
+    int flags; /* MICOM_LIGHTS | MICOM_IGNITION, -1 if unavailable */
+    int speed_tenths, front, rear;
+    int tilt[2]; /* Signed degrees, TILT_UNKNOWN when missing. Axis order is unknown. */
+    int start_minutes, start_program;
+} Vehicle;
+enum { TILT_UNKNOWN = 127, TEMP_UNKNOWN = 0x1a2 };
+int vehicle_outside(unsigned value); /* Signed temperature in the reported unit, or TEMP_UNKNOWN. */
+
+/* Read-only MgrMcmShm. The manager may restore untimestamped data from older trips.
+   On MICOM_RETRY discard the sample. On MICOM_UNAVAILABLE clear the display. */
+enum MicomResult vehicle_read(Vehicle *out, const volatile unsigned char *map, unsigned size);
 
 #endif
