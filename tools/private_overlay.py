@@ -20,6 +20,12 @@ DEST = Path("private/overlay")
 TEST_KEY = "da98bf760f09cfc01d70a868a80c36123f6da802440fad907ff3db35f0a3819d"
 
 
+def utc_date(line, field):
+    # OpenSSL 3.0 normalizes legacy offsets to UTC but omits the trailing Z.
+    value = line.decode("ascii").removesuffix("Z")
+    return datetime.strptime(value, field + "=%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+
+
 def certificate(data, *, jvc_test=False):
     # OpenSSL converts legacy timezone offsets to UTC without modifying the signed certificate.
     result = subprocess.run(["openssl", "x509", "-dateopt", "iso_8601", "-dates", "-pubkey"],
@@ -29,8 +35,8 @@ def certificate(data, *, jvc_test=False):
     public, marker, body = rest.partition(b"-----BEGIN CERTIFICATE-----")
     if not marker:
         raise ValueError
-    before = datetime.strptime(start.decode("ascii"), "notBefore=%Y-%m-%d %H:%M:%S%z")
-    after = datetime.strptime(end.decode("ascii"), "notAfter=%Y-%m-%d %H:%M:%S%z")
+    before = utc_date(start, "notBefore")
+    after = utc_date(end, "notAfter")
     if not before <= datetime.now(timezone.utc) <= after:
         sys.exit("Receiver certificate is outside its validity period. Check UTC.")
     der = pem.load_pem_public_key(public).public_bytes(pem.Encoding.DER, pem.PublicFormat.SubjectPublicKeyInfo)

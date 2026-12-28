@@ -45,6 +45,7 @@ jobs:
           MEDIANAV_JVC_TEST_PEM: ${{ secrets.MEDIANAV_JVC_TEST_PEM }}
         run: |
           make bundles STOCK="$PWD/private/stock"
+          wc -c build/medianav-9.1.3.zip private/medianav-9.1.3-full.zip
           (cd build && sha256sum medianav-9.1.3.zip > SHA256SUMS)
           (cd private && sha256sum medianav-9.1.3-full.zip > SHA256SUMS)
 
