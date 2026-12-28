@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-/* Test only. The host starts with an empty QEMU bus and attaches devices on demand. */
+/* Register the RT accessory driver for the lifetime of the dashboard. */
 #include "accessory_wince.h"
-#include <string.h>
 #include <aausb.h>
 #include "ehci.h"
 
@@ -42,22 +41,7 @@ BOOL stop_accessory(HANDLE dev)
     return request(dev, IOCTL_AAU_STOP, NULL, &result) && result == EHCI_OK;
 }
 
-BOOL read_stick(void)
-{
-    static const char expected[] = "LAB-USB\n";
-    BYTE data[sizeof(expected)];
-    DWORD count = 0;
-
-    HANDLE file = CreateFileW(AAU_STICK L"\\HANDOFF.TXT", GENERIC_READ, 1, NULL,
-                              OPEN_EXISTING, 0, NULL);
-    if (file == INVALID_HANDLE_VALUE)
-        return FALSE;
-    BOOL ok = ReadFile(file, data, sizeof(data), &count, NULL);
-    return CloseHandle(file) && ok && count == sizeof(expected) - 1 &&
-           !memcmp(data, expected, count);
-}
-
-static BOOL test_driver(AccessoryTask task)
+static BOOL run_driver(AccessoryTask task)
 {
     HANDLE registration = RegisterDevice(L"AAU", 1, AAU_DLL, 0);
     BOOL ok = FALSE;
@@ -81,7 +65,7 @@ BOOL with_accessory_driver(AccessoryTask task)
 
     if (CreateDirectoryW(dir, NULL)) {
         if (CopyFileW(L"\\Storage Card\\System\\aausb.dll", AAU_DLL, TRUE)) {
-            ok = test_driver(task);
+            ok = run_driver(task);
             ok = DeleteFileW(AAU_DLL) && ok;
         }
         ok = RemoveDirectoryW(dir) && ok;

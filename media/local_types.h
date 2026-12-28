@@ -13,4 +13,6 @@ typedef struct {
     int state, error, repeat, shuffle;
     int track, count; /* track is -1 when none has been chosen. */
     unsigned elapsed_ms, duration_ms;
+    int partial; /* Nonzero when a limit left some of the stick out of the list. */
+    int scanning;
 } LocalAudioStatus;

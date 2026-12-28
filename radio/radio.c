@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "radio.h"
 
-/* European plan used by the emulator's 9.1.3 profile. */
+/* European frequency plan for Media Nav Evolution 9.1.3. */
 int radio_valid(int band, unsigned khz)
 {
     if (band == 0)

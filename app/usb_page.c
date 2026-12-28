@@ -18,7 +18,7 @@ enum UsbRoute lab_usb_route(void)
 {
     if (ui.phone != LAB_PHONE_STORAGE)
         return USB_ABSENT;
-    if (!ui.enabled || ui.standby || ui.audio.scanning)
+    if (!ui.enabled || ui.standby || lab_bluetooth_call() || ui.audio.scanning)
         return USB_UNAVAILABLE;
     if (ui.audio.source == 2)
         return USB_ROUTED;
@@ -50,7 +50,7 @@ void usb_layout(void)
         return;
     }
     button((LabRect){305, 88, 149, 52}, "Titres", s->count ? GO : LAB_NONE, TRACKS, -1);
-    button((LabRect){464, 88, 153, 52}, "Actualiser", s->state ? LAB_NONE : LAB_USB_SCAN, 0, -1);
+    button((LabRect){464, 88, 153, 52}, "Actualiser", s->state || s->scanning ? LAB_NONE : LAB_USB_SCAN, 0, -1);
     if (ui.player)
         button((LabRect){627, 88, 149, 52}, "Vidéo", GO, VIDEO, -1);
     button((LabRect){42, 300, 127, 65}, "Précédent", live ? LAB_USB_SKIP : LAB_NONE, -1, -1);
@@ -79,7 +79,8 @@ void usb_draw(void)
     const LocalAudioStatus *s = &ui.usb;
     if (ui.page == TRACKS) {
         char digits[12] = "";
-        text(190, 123, TITLE, "Titres USB", p->ink);
+        text(190, 123, TITLE, s->partial ? "Liste partielle" : "Titres USB",
+             s->partial ? p->caution : p->ink);
         text(427, 120, BODY, "Page", p->low);
         text(489, 120, BUTTON, number(digits + 11, ui.scroll + 1), p->ink);
         text(524, 120, BODY, "/", p->low);
@@ -90,10 +91,11 @@ void usb_draw(void)
     panel((LabRect){24, 150, 476, 233});
     panel((LabRect){512, 150, 264, 233});
     static const char *const errors[] = {
-        "", "Clé déconnectée", "Aucun titre à la racine", "Format non pris en charge",
+        "", "Clé déconnectée", "Aucun titre sur la clé", "Format non pris en charge",
         "Lecture impossible", "Sortie audio indisponible"
     };
-    const char *state = s->error ? errors[s->error] :
+    const char *state = s->scanning ? "Recherche des titres..." :
+                        s->partial && !s->count ? "Liste partielle" : s->error ? errors[s->error] :
                         !ui.enabled ? "Lecture seule" : ui.status < 0 ? "Source non confirmée" :
                         ui.status ? "En attente..." : s->state == LOCAL_PLAYING ? "En lecture" :
                         s->state == LOCAL_PAUSED ? "En pause" : "Prêt";

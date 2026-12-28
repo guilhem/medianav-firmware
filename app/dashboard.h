@@ -3,18 +3,21 @@
 
 #include "micom.h"
 #include "trip.h"
+#include "bluetooth.h"
 #include "local_types.h"
 
 enum { LAB_WIDTH = 800, LAB_HEIGHT = 480 };
 enum LabAction {
     LAB_NONE, LAB_QUIT, LAB_PLAY_AVI, LAB_PLAY_MKV,
     LAB_RELAUNCH_PHONE, LAB_RESUME_PHONE, LAB_PREVIOUS, LAB_PLAY_PAUSE, LAB_NEXT, LAB_NAVIGATION,
+    LAB_VOICE, /* value is 1 for a long press, already classified by the manager. */
     LAB_SOURCE, LAB_VOLUME, LAB_SILENCE, LAB_RESTORE, LAB_STEP, LAB_SEEK,
     LAB_SCAN, LAB_STOP_SCAN, LAB_RECALL, LAB_STORE, LAB_LESS, LAB_MORE,
     LAB_USB_TOGGLE, LAB_USB_SKIP, LAB_USB_TRACK, LAB_USB_STOP,
-    LAB_USB_SCAN, LAB_USB_REPEAT, LAB_USB_SHUFFLE
+    LAB_USB_SCAN, LAB_USB_REPEAT, LAB_USB_SHUFFLE, LAB_BLUE_REFRESH, LAB_BLUE_PAIR,
+    LAB_BLUE_COMMAND /* value is an enum BlueCommand. */
 };
-enum Source { SRC_FM, SRC_AM, SRC_AUX, SRC_USB };
+enum Source { SRC_FM, SRC_AM, SRC_AUX, SRC_USB, SRC_BLUETOOTH };
 typedef struct {
     enum LabAction kind;
     int value;
@@ -49,7 +52,10 @@ enum UsbRoute lab_usb_route(void);
 void lab_set_usb(const LocalAudioStatus *status, const char *(*title)(int));
 int lab_set_audio(const MicomAudio *audio, int enabled, int status);
 int lab_set_trip(const Trip *trip);
-int lab_set_bluetooth(int present);
+int lab_set_bluetooth(const Bluetooth *bt);
+int lab_bluetooth_call(void);
+int lab_bluetooth_ringing(void);
+int lab_bluetooth_source(void); /* MicomManager reports Bluetooth audio as the source. */
 int lab_set_lights(int on);
 int lab_set_clock(unsigned hours, unsigned minutes);
 void lab_show_radio(void);
@@ -61,3 +67,4 @@ int lab_control(int index, LabControl *control);
 int lab_volume(void);
 int lab_night(void);
 int lab_standby(void);
+int lab_silent(void);

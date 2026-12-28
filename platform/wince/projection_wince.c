@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
-/* Connect the RT receiver to the Windows CE dashboard in the emulator. */
+/* Connect the RT receiver to the Windows CE dashboard. */
 #include "accessory_wince.h"
 #include "dashboard.h"
+#include "mix.h"
 #include "micom_radio.h"
 #include "phone_media.h"
 #include "projection_wince.h"
@@ -26,7 +27,9 @@ static int retried, failed;
    first, then release ui before decoding or calling the phone. */
 static CRITICAL_SECTION ui;
 static HWAVEOUT outputs[3];
-static DWORD gain;
+static AudioMix mix;
+static void apply_mix(void);
+int audio_speech_pending(void);
 static HANDLE wake, closing, worker, controller, active;
 static enum View { OFF, NATIVE, WAITING, PROJECTED, RETRY } view;
 /* The port watcher owns the link. Only a live session can own video focus. */
@@ -41,7 +44,7 @@ static unsigned phone_keys;
 static enum LabPlayback playback;
 static LabPhoneInfo phone_info = {.battery = -1};
 static struct Controls {
-    int night_changed, driving_changed, resume, tick, count;
+    int night_changed, driving_changed, resume, tick, count, long_press;
     DWORD down_at;
     unsigned key;
     DWORD key_at;
@@ -79,6 +82,8 @@ static void show(enum View next)
     if (view == OFF) {
         phone_info = (LabPhoneInfo){.battery = -1};
         phone_keys = 0;
+        mix.call = mix.speech = mix.voice = 0;
+        apply_mix();
         playback = LAB_UNREPORTED;
         pending = (struct Controls){0};
     }
@@ -144,11 +149,8 @@ static DWORD controls(void *unused)
 
         for (int i = 0; port && view == PROJECTED && i < due.count; ++i)
             aa_touch(due.touches[i].action, due.touches[i].x, due.touches[i].y);
-        if (port && due.key && (view == NATIVE || view == RETRY || view == PROJECTED) && GetTickCount() - due.key_at < 1000) {
-            aa_phone_key(due.key - 1, 1);
-            if (port)
-                aa_phone_key(due.key - 1, 0);
-        }
+        if (port && due.key && (view == NATIVE || view == RETRY || view == PROJECTED) && GetTickCount() - due.key_at < 1000)
+            aa_phone_key(due.key - 1, due.long_press);
         if (port && due.night_changed)
             aa_night(dark);
         if (port && due.driving_changed)
@@ -274,32 +276,50 @@ void projection_driving(unsigned restrictions)
     LeaveCriticalSection(&ui);
 }
 
-static void set_gain(HWAVEOUT stream)
+/* Hold ui for all gain changes, including registration before the first write.
+   A null wave handle could address the entire output device. */
+static void set_gain(int i)
 {
-    /* A null handle could address the entire output device. */
-    if (stream && waveOutSetVolume(stream, gain))
+    if (outputs[i] && waveOutSetVolume(outputs[i], mix_gain(&mix, i == 0)))
         NKDbgPrintfW(L"LAB projection FAIL volume\n");
 }
 
-/* Register before the first write and unregister before close. The UI can
-   then mute queued audio even if a USB write holds the protocol lock. */
+static void apply_mix(void)
+{
+    static int last_mode = -1, last_volume;
+    int mode = mix_mode(&mix);
+    if (mode == last_mode && mix.volume == last_volume)
+        return;
+    last_mode = mode;
+    last_volume = mix.volume;
+    for (int i = 0; i < 3; ++i)
+        set_gain(i);
+    NKDbgPrintfW(L"LAB projection mix=%d volume=%d\n", mode, mix.volume);
+}
+
 void audio_handle(int i, HWAVEOUT stream)
 {
     EnterCriticalSection(&ui);
     outputs[i] = stream;
-    set_gain(stream);
+    set_gain(i);
     LeaveCriticalSection(&ui);
 }
 
 void projection_volume(void)
 {
-    /* Measured on CE, about one dB per percentage point near full scale. */
-    static const unsigned percent[] = {0, 70, 80, 85, 90, 94, 96, 97, 98, 99, 100};
-    DWORD level = percent[lab_volume()] * 65535 / 100;
     EnterCriticalSection(&ui);
-    gain = level | (level << 16);
-    for (int i = 0; i < 3; ++i)
-        set_gain(outputs[i]);
+    mix.volume = lab_volume();
+    mix.silent = lab_silent();
+    mix.bluetooth_call = lab_bluetooth_call();
+    apply_mix();
+    LeaveCriticalSection(&ui);
+}
+
+void plat_voice(int speaking)
+{
+    EnterCriticalSection(&ui);
+    mix.voice = speaking;
+    apply_mix();
     LeaveCriticalSection(&ui);
 }
 
@@ -335,14 +355,16 @@ void plat_phone_info(const LabPhoneInfo *info)
     EnterCriticalSection(&ui);
     int changed = memcmp(&phone_info, info, sizeof phone_info);
     phone_info = *info;
+    mix.call = !!info->call;
+    apply_mix();
     LeaveCriticalSection(&ui);
     if (changed)
         redraw_dashboard();
 }
 
-void projection_action(enum LabAction action)
+void projection_action(LabRequest request)
 {
-    _Static_assert(LAB_NAVIGATION - LAB_PREVIOUS + 1 == PHONE_KEY_COUNT, "Phone key slots");
+    enum LabAction action = request.kind;
     unsigned slot = action - LAB_PREVIOUS;
     EnterCriticalSection(&ui);
     DWORD now = GetTickCount();
@@ -358,6 +380,7 @@ void projection_action(enum LabAction action)
         if (action != LAB_RESUME_PHONE) {
             pending.key = slot + 1;
             pending.key_at = now;
+            pending.long_press = action == LAB_VOICE && request.value;
         }
         /* Send the navigation key pair before returning video focus to the phone. */
         if (action == LAB_RESUME_PHONE || action == LAB_NAVIGATION) {
@@ -401,6 +424,14 @@ static BOOL session(HANDLE device, wait_state *state, enum LabPhone *after)
     int rc = rt_begin(device, dark, restrictions);
     while (!rc && !failed && WaitForSingleObject(closing, 0) != 0) {
         rc = rt_poll();
+        /* RT can signal STOP while CE still has speech buffers queued. */
+        int speech = audio_speech_pending();
+        EnterCriticalSection(&ui);
+        if (speech != mix.speech) {
+            mix.speech = speech;
+            apply_mix();
+        }
+        LeaveCriticalSection(&ui);
         core_unlock();
         Sleep(0); /* Give the microphone and input threads a turn between USB polls. */
         core_lock();
@@ -439,7 +470,7 @@ static BOOL watch_port(HANDLE dev)
 {
     wait_state state = {0};
     enum LabPhone after = LAB_PHONE_INTERRUPTED;
-    int ready = 0, storage = 0, seen_on_port = 0;
+    int ready = 0, seen_on_port = 0;
     DWORD status;
     while ((status = WaitForSingleObject(closing, 250)) == WAIT_TIMEOUT) {
         int plugged = dev ? accessory_attached(dev) : 0;
@@ -453,13 +484,6 @@ static BOOL watch_port(HANDLE dev)
             seen_on_port = 1;
         else if (seen_on_port)
             stick = 0;
-        /* The mount folder can appear before its marker is readable. */
-        if (!stick)
-            storage = 0;
-        else if (!storage && read_stick()) {
-            NKDbgPrintfW(L"LAB projection storage OK\n");
-            storage = 1;
-        }
         EnterCriticalSection(&ui);
         /* A removed stick cannot be a phone switching USB modes. Re-arm even on a quick swap. */
         if (!stick && (link == LAB_PHONE_STORAGE || (relaunch && plugged)))

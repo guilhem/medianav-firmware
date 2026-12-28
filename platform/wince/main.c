@@ -3,6 +3,9 @@
 
 #include "dashboard.h"
 #include "micom_radio.h"
+#include "policy.h"
+#include "preferences_wince.h"
+#include "blue_service.h"
 #include "local_audio.h"
 #include <string.h>
 enum { RADIO_TIMER = 4 };
@@ -102,6 +105,7 @@ static Handle window, memory_dc, child;
 static unsigned short *pixels;
 
 static int camera, projected;
+static Handle bluetooth_window;
 static const LabRequest idle = {0};
 static LabRequest usb_pending;
 static int usb_busy;
@@ -177,8 +181,9 @@ static int usb_update(void)
         return 0;
     const LocalAudioStatus *s = local_audio_status();
     lab_set_usb(s, local_audio_title);
-    NKDbgPrintfW(L"LAB AppMain USB tracks=%d track=%d state=%d error=%d repeat=%d shuffle=%d second=%u\n",
-                 s->count, s->track, s->state, s->error, s->repeat, s->shuffle, s->elapsed_ms / 1000);
+    NKDbgPrintfW(L"LAB AppMain USB tracks=%d track=%d state=%d error=%d repeat=%d shuffle=%d second=%u scanning=%d partial=%d\n",
+                 s->count, s->track, s->state, s->error, s->repeat, s->shuffle, s->elapsed_ms / 1000,
+                 s->scanning, s->partial);
     return 1;
 }
 
@@ -186,7 +191,9 @@ static void refresh(void)
 {
     if (!window)
         return;
-    projected = projection_draw(pixels, camera || lab_standby());
+    /* An incoming call covers the projection so that it can be answered natively. */
+    int call = lab_bluetooth_ringing();
+    projected = projection_draw(pixels, camera || lab_standby() || call) && !call;
     usb_update();
     if (camera)
         return;
@@ -197,8 +204,10 @@ static void refresh(void)
 
 static int poll_radio(LabRequest request)
 {
-    int night = lab_night();
+    int night = lab_night(), silent = lab_silent();
     int changed = micom_poll(request);
+    if (window && silent != lab_silent())
+        projection_volume();
     if (window && night != lab_night())
         projection_night(lab_night());
     return changed;
@@ -234,6 +243,16 @@ static enum LabPlayer play(Handle hwnd, enum LabAction action)
 static void dispatch(Handle hwnd, LabRequest request)
 {
     switch (request.kind) {
+    case LAB_BLUE_REFRESH:
+        bluetooth_poll(!!bluetooth_window, 1);
+        projection_volume();
+        break;
+    case LAB_BLUE_PAIR:
+        bluetooth_pair(request.value);
+        break;
+    case LAB_BLUE_COMMAND:
+        bluetooth_command(request.value);
+        break;
     case LAB_USB_TOGGLE:
     case LAB_USB_SKIP:
     case LAB_USB_TRACK:
@@ -257,8 +276,8 @@ static void dispatch(Handle hwnd, LabRequest request)
     default: break;
     }
     poll_radio(request);
-    if (request.kind >= LAB_RELAUNCH_PHONE && request.kind <= LAB_NAVIGATION)
-        projection_action(request.kind);
+    if (request.kind >= LAB_RELAUNCH_PHONE && request.kind <= LAB_VOICE)
+        projection_action(request);
     if (request.kind == LAB_QUIT) {
         DestroyWindow(hwnd);
         return;
@@ -268,6 +287,18 @@ static void dispatch(Handle hwnd, LabRequest request)
     refresh();
 }
 
+static long bluetooth_proc(Handle hwnd, unsigned message, unsigned wparam, long lparam)
+{
+    if (message == 0x8066) {
+        if (bluetooth_receive(wparam, (unsigned)lparam)) {
+            projection_volume();
+            refresh();
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
 static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lparam)
 {
     switch (message) {
@@ -275,7 +306,10 @@ static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lpa
         NKDbgPrintfW(L"LAB AppMain 0x8064 w=%08X l=%08X\n", wparam, (unsigned)lparam);
         if ((wparam & 0xffff) == 0x0300) {
             unsigned code = wparam >> 16;
+            int silent = lab_silent();
             lab_micom_event(code, (unsigned)lparam);
+            if (window && silent != lab_silent())
+                projection_volume();
             if (code == 0x6f && (unsigned)lparam <= 1)
                 camera = lparam;
             if (code == 0x75 && window && !camera)
@@ -308,7 +342,7 @@ static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lpa
                 return 0;
             int touch = message == WM_LBUTTONDOWN ? AA_TOUCH_DOWN :
                         message == WM_LBUTTONUP ? AA_TOUCH_UP : AA_TOUCH_MOVE;
-            if (camera || (!lab_standby() && projection_touch(touch, x, y)) || message != WM_LBUTTONDOWN)
+            if (camera || (!lab_standby() && !lab_bluetooth_ringing() && projection_touch(touch, x, y)) || message != WM_LBUTTONDOWN)
                 return 0;
             int night = lab_night(), volume = lab_volume();
             LabRequest request = lab_tap(x, y);
@@ -324,14 +358,17 @@ static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lpa
         if (wparam == RADIO_TIMER) {
             static unsigned ticks;
             int changed = (ticks++ & 1) ? 0 : camera_active() | poll_radio(idle);
+            changed |= preferences_tick(0);
             changed |= usb_update();
             if (changed)
                 refresh();
         }
         if (wparam == PROJECTION_TIMER) {
             projection_tick();
-            if (update_clock() | bluetooth_poll())
+            if (update_clock() | bluetooth_poll(!!bluetooth_window, 0)) {
+                projection_volume();
                 refresh();
+            }
         }
         if (wparam == PLAYER_TIMER && child) {
             unsigned status;
@@ -355,8 +392,13 @@ static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lpa
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
+        micom_voice(0);
+        bluetooth_pair(0); /* Never leave the unit visible without its timer. */
+        if (bluetooth_window)
+            DestroyWindow(bluetooth_window);
         KillTimer(hwnd, RADIO_TIMER);
         KillTimer(hwnd, PROJECTION_TIMER);
+        preferences_tick(1);
         projection_stop();
         if (child) {
             KillTimer(hwnd, PLAYER_TIMER);
@@ -398,6 +440,7 @@ int WinMain(Handle instance, Handle previous, wchar_t *command, int show)
         goto cleanup;
     pixels = bits;
     lab_reset();
+    preferences_load();
     update_clock();
     camera_active();
     poll_radio(idle);
@@ -432,20 +475,27 @@ int WinMain(Handle instance, Handle previous, wchar_t *command, int show)
         DestroyWindow(window);
         goto cleanup;
     }
+    if (policy_bluetooth()) {
+        WindowClass blue = {.proc = bluetooth_proc, .instance = instance, .class_name = L"HOMER"};
+        if (RegisterClassW(&blue))
+            bluetooth_window = CreateWindowExW(0, blue.class_name, blue.class_name, 0x80000000u,
+                                              0, 0, 1, 1, NULL, NULL, instance, NULL);
+        NKDbgPrintfW(L"LAB Bluetooth listener=%d\n", !!bluetooth_window);
+    }
     micom_ready();
     while ((status = GetMessageW(&msg, NULL, 0, 0)) > 0)
         DispatchMessageW(&msg);
-    if (!status)
-        NKDbgPrintfW(L"LAB projection quit\n");
     if (window)
         DestroyWindow(window);
 
 cleanup:
-    local_audio_stop();
+    local_audio_shutdown();
     if (previous_bitmap)
         SelectObject(memory_dc, previous_bitmap);
     DeleteDC(memory_dc);
     if (dib)
         DeleteObject(dib);
+    if (!status)
+        NKDbgPrintfW(L"LAB projection quit\n");
     return status < 0 ? 1 : status;
 }

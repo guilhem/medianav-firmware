@@ -35,11 +35,16 @@ void radio_layout(void)
         return preset_layout();
     if (ui.page == STATIONS)
         return list_layout();
-    static const char *const labels[] = {"FM", "AM", "AUX", "USB"};
+    static const char *const labels[] = {"FM", "AM", "AUX", "USB", "BT"};
     const MicomAudio *a = &ui.audio;
-    for (int i = 0; i < 4; i++) {
-        int selected = i < 2 ? a->source == 0 && a->band == i : a->source == i - 1;
-        button((LabRect){24 + 110 * i, 88, 100, 58}, labels[i], LAB_SOURCE, i, selected);
+    /* Bluetooth is offered only while Blue.exe reports a media player. */
+    int sources = ui.bluetooth.remote == 1 ||
+                  (lab_bluetooth_source() && ui.bluetooth.status != BLUE_ABSENT) ? 5 : 4;
+    for (int i = 0; i < sources; i++) {
+        int selected = i < 2 ? a->source == 0 && a->band == i :
+                       a->source == (i == SRC_BLUETOOTH ? 5 : i - 1);
+        button((LabRect){24 + (sources == 4 ? 110 : 88) * i, 88, sources == 4 ? 100 : 80, 58},
+               labels[i], LAB_SOURCE, i, selected);
     }
     button((LabRect){464, 88, 167, 58}, "Mémoires", a->source ? LAB_NONE : GO, PRESETS, -1);
     button((LabRect){641, 88, 135, 58}, "Liste", a->source ? LAB_NONE : GO, STATIONS, -1);
@@ -60,7 +65,7 @@ static void station(const MicomAudio *a)
     if (a->source > 0 && (ui.enabled || a->source != 9)) {
         text(44, 184, CAPTION, "SOURCE AUDIO", p->accent);
         text(43, 234, DISPLAY, a->source == 1 ? "Entrée AUX" : a->source == 2 ? "Audio USB" :
-             a->source == 9 ? "Aucune source" : "Autre source", p->ink);
+             a->source == 5 ? "Bluetooth" : a->source == 9 ? "Aucune source" : "Autre source", p->ink);
         text(45, 271, BODY, "Sélectionnez FM ou AM pour écouter la radio.", p->low);
         return;
     }

@@ -3,8 +3,9 @@
 #pragma once
 #include "local_types.h"
 
-/* Stops playback and lists the audio files at the root of \\MD. Returns their number. */
-int local_audio_scan(void);
+/* Start listing \\MD and its folders. The UI collects the result on a later tick. */
+void local_audio_scan(void);
+void local_audio_shutdown(void);
 const LocalAudioStatus *local_audio_status(void);
 /* UTF-8, empty for an index out of range. */
 const char *local_audio_title(int index);

@@ -5,7 +5,7 @@
 enum Page {
     HOME, RADIO, MEDIA, SETTINGS, TABS,
     PRESETS = TABS, STATIONS, SOUND, TONE, OPTIONS, APPEARANCE, CLOCK, TRIP, ECO, SYSTEM,
-    TRACKS, VIDEO
+    TRACKS, VIDEO, BLUETOOTH, CALL
 };
 enum UiAction {
     GO = 100, OPEN_RADIO, DARK, THEME, CLOCK_FORMAT, CLOCK_ADJUST,
@@ -17,14 +17,15 @@ typedef struct {
 } Palette;
 
 typedef struct {
-    enum Page page;
+    enum Page page, before_call;
     enum LabPhone phone;
     unsigned phone_keys;
     enum LabPlayback playback;
     LabPhoneInfo info;
     enum LabPlayer player;
-    int connected, volume, unmuted, mkv, bluetooth;
-    int lights, theme, dark, standby, minutes, twelve, clock_offset;
+    int connected, volume, unmuted, mkv;
+    Bluetooth bluetooth;
+    int lights, theme, dark, standby, minutes, twelve, clock_offset, save_error;
     int seen, has_temperature;
     unsigned code, value, temperature;
     MicomAudio audio;

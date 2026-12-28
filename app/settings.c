@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Settings and trip pages. Content area is x24..776, y88..383. */
 #include "view.h"
+#include <string.h>
 
 enum { ROW_TOP = 140, ROW_STEP = 82, ROW_HEIGHT = 76 };
 
@@ -91,8 +92,23 @@ void settings_layout(void)
         button((LabRect){576, 88, 200, 48}, "Trajet", GO, TRIP, -1);
         break;
     case SYSTEM:
+        button((LabRect){366, 88, 200, 48}, "Bluetooth", GO, BLUETOOTH, -1);
         button((LabRect){576, 88, 200, 48}, "Quitter", LAB_QUIT, 0, -1);
         break;
+    case BLUETOOTH: {
+        button((LabRect){366, 88, 200, 48}, "Retour", GO, SYSTEM, -1);
+        enum BlueStatus status = ui.bluetooth.status;
+        button((LabRect){576, 88, 200, 48}, "Actualiser",
+               status == BLUE_READY || status == BLUE_TIMEOUT || status == BLUE_OFFLINE ?
+               LAB_BLUE_REFRESH : LAB_NONE, 0, -1);
+        enum BlueVisibility visibility = ui.bluetooth.visibility;
+        int pairing = visibility >= BLUE_OPENING;
+        int allowed = pairing ? visibility < BLUE_CLOSING :
+                      status == BLUE_READY && ui.bluetooth.paired >= 0;
+        button((LabRect){188, 88, 168, 48}, pairing ? "Annuler" : "Associer",
+               allowed ? LAB_BLUE_PAIR : LAB_NONE, !pairing, -1);
+        break;
+    }
     default:
         break;
     }
@@ -306,11 +322,64 @@ static void system_row(int index, const char *heading, const char *value)
     text(752 - text_width(TITLE, value), r.y + 31, TITLE, value, p->ink);
 }
 
-int lab_set_bluetooth(int present)
+int lab_bluetooth_ringing(void)
 {
-    int changed = present != ui.bluetooth;
-    ui.bluetooth = present;
-    return changed && ui.page == SYSTEM;
+    return ui.bluetooth.call == BLUE_RINGING;
+}
+
+int lab_bluetooth_call(void)
+{
+    return ui.bluetooth.call != BLUE_IDLE;
+}
+
+int lab_set_bluetooth(const Bluetooth *bt)
+{
+    if (!memcmp(&ui.bluetooth, bt, sizeof *bt))
+        return 0;
+    /* A new call takes the screen; its end gives back the page the driver was on. */
+    if (bt->call && !ui.bluetooth.call) {
+        ui.before_call = ui.page;
+        ui.page = CALL;
+        ui.dark = 0;
+    } else if (!bt->call && ui.page == CALL)
+        ui.page = ui.before_call;
+    ui.bluetooth = *bt;
+    return 1;
+}
+
+static const char *profile(int connected)
+{
+    return connected < 0 ? "Inconnu" : connected ? "Connecté" : "Déconnecté";
+}
+
+static void bluetooth_page(void)
+{
+    static const char *const states[] = {
+        "Service absent", "Service détecté", "Vérification...", "Sans réponse", "Indisponible", "Prêt", "Vérification..."
+    };
+    static const char *const calls[] = {"--", "Entrant", "Sortant", "En cours"};
+    const Bluetooth *bt = &ui.bluetooth;
+    title("Bluetooth");
+    if (bt->visibility >= BLUE_OPENING) {
+        panel((LabRect){24, 140, 752, 242});
+        if (bt->visibility != BLUE_VISIBLE) {
+            centered((LabRect){24, 230, 752, 60}, TITLE, bt->visibility == BLUE_OPENING ?
+                     "Activation de la visibilité..." : "Arrêt de la visibilité...", p->ink);
+            return;
+        }
+        char code[12] = "";
+        centered((LabRect){24, 160, 752, 40}, BODY, "Saisissez ce code sur le téléphone", p->low);
+        centered((LabRect){24, 214, 752, 90}, DISPLAY, number(code + 11, bt->pin), p->ink);
+        centered((LabRect){24, 320, 752, 40}, BODY, "Visibilité limitée à 2 minutes.", p->low);
+        return;
+    }
+    system_row(0, "Module Bluetooth", bt->visibility == BLUE_PAIR_FAILED ?
+               "Association impossible" : states[bt->status]);
+    char digits[12] = "";
+    system_row(1, "Appareils associés", bt->paired < 0 ? "--" : number(digits + 11, bt->paired));
+    system_row(2, "Mains libres", profile(bt->hands_free));
+    system_row(3, "Commandes multimédias", profile(bt->remote));
+    system_row(4, "Appel Bluetooth", calls[bt->call]);
 }
 
 static void system_page(void)
@@ -329,11 +398,13 @@ static void system_page(void)
         append_hex(end, ui.value, 8);
     }
     system_row(3, "Message 0x8064 (code / valeur)", message);
-    system_row(4, "Service Bluetooth", ui.bluetooth ? "Détecté" : "Non détecté");
+    system_row(4, "Service Bluetooth", ui.bluetooth.status ? "Détecté" : "Non détecté");
 }
 
 void settings_draw(void)
 {
+    if (ui.save_error && (ui.page == APPEARANCE || ui.page == CLOCK))
+        text(370, 119, BODY, "Réglages non enregistrés", p->caution);
     switch (ui.page) {
     case SOUND: audio_rows("Son"); break;
     case TONE: audio_rows("Tonalité"); break;
@@ -343,6 +414,7 @@ void settings_draw(void)
     case TRIP: trip(); break;
     case ECO: eco(); break;
     case SYSTEM: system_page(); break;
+    case BLUETOOTH: bluetooth_page(); break;
     default: break; /* The menu is made of buttons only. */
     }
 }

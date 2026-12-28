@@ -99,7 +99,7 @@
 +    return 1;
 +}
 +
-+#ifdef LAB_PROJECTION
++#ifdef MEDIANAV_PROJECTION
 +void audio_handle(int i, HWAVEOUT stream);
 +
 +static int drained(int i)
@@ -147,7 +147,7 @@
      }
      if (out[i].rec) fwrite(pcm, 1, len, out[i].rec);
 -    if (!out[i].h && !out[i].failed) {
-+#ifdef LAB_PROJECTION
++#ifdef MEDIANAV_PROJECTION
 +    if (i && out[i].h && drained(i)) {
 +        unsigned error = close_prompt(i);
 +        if (error) {
@@ -166,7 +166,7 @@
 +                plat_log("48 kHz media open failed before channel %d, microphone timing may be affected", ch);
 +                out[0].h = NULL;  /* real media playback can retry */
 +            }
-+#ifdef LAB_PROJECTION
++#ifdef MEDIANAV_PROJECTION
 +            if (out[0].h) audio_handle(0, out[0].h);
 +#endif
 +        }
@@ -183,7 +183,7 @@
 -    if (!out[i].h || !len) return;
 -    refill(ch, i);
 +        }
-+#ifdef LAB_PROJECTION
++#ifdef MEDIANAV_PROJECTION
 +        if (out[i].h) audio_handle(i, out[i].h);
 +#endif
 +    }
@@ -240,11 +240,17 @@
 +        }
      }
      return 0;
-@@ -212,2 +318,24 @@
+@@ -212,2 +318,30 @@
      CloseHandle(CreateThread(NULL, 0, mic_thread, NULL, 0, NULL));
  }
 +
-+#ifdef LAB_PROJECTION
++#ifdef MEDIANAV_PROJECTION
++/* Called under the same core lock as plat_audio and audio_session_end. */
++int audio_speech_pending(void)
++{
++    return out[1].h && !drained(1);
++}
++
 +/* Reset queued audio at disconnect. Keep the 48 kHz media clock running. */
 +int audio_session_end(void)
 +{

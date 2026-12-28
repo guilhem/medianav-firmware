@@ -14,10 +14,10 @@ int audio_request(AudioCommand *c, LabRequest request, const MicomAudio *a, unsi
                          .setting = -1, .previous = a->station.khz};
     switch (request.kind) {
     case LAB_SOURCE:
-        if ((unsigned)arg > SRC_USB)
+        if ((unsigned)arg > SRC_BLUETOOTH)
             return 0;
         next.code = 0x64;
-        next.value = arg <= SRC_AM ? 0 : arg == SRC_AUX ? 1 : 2;
+        next.value = arg <= SRC_AM ? 0 : arg == SRC_AUX ? 1 : arg == SRC_USB ? 2 : 5;
         if (!next.value)
             next.band = arg == SRC_AM;
         if ((unsigned)a->source == next.value) {

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* CE 6 MIPS declarations used by the lab and its device checks. */
+/* CE 6 MIPS declarations used by the dashboard. */
 #pragma once
 #include <stddef.h>
 
@@ -88,6 +88,8 @@ _Static_assert(sizeof(HANDLE) == 4 && sizeof(DWORD) == 4 && sizeof(WCHAR) == 2,
 #define FILE_MAP_READ 0x04
 #define FILE_MAP_WRITE 0x02
 #define ERROR_FILE_NOT_FOUND 2
+#define ERROR_PATH_NOT_FOUND 3
+#define ERROR_NO_MORE_FILES 18
 #define ERROR_ALREADY_EXISTS 183
 #define PAGE_NOCACHE 0x200
 #define ERROR_INVALID_PARAMETER 87
@@ -97,6 +99,7 @@ _Static_assert(sizeof(HANDLE) == 4 && sizeof(DWORD) == 4 && sizeof(WCHAR) == 2,
 #define GENERIC_READ 0x80000000UL
 #define GENERIC_WRITE 0x40000000UL
 #define OPEN_EXISTING 3
+#define OPEN_ALWAYS 4
 #define INVALID_HANDLE_VALUE ((HANDLE)-1)
 
 IMPORT void InitializeCriticalSection(CRITICAL_SECTION *);
@@ -120,6 +123,8 @@ IMPORT BOOL DeleteFileW(LPCTSTR);
 IMPORT BOOL DeviceIoControl(HANDLE, DWORD, LPVOID, DWORD, LPVOID, DWORD, PDWORD, LPVOID);
 IMPORT BOOL ReadFile(HANDLE, LPVOID, DWORD, PDWORD, LPVOID);
 IMPORT BOOL WriteFile(HANDLE, LPCVOID, DWORD, PDWORD, LPVOID);
+IMPORT BOOL FlushFileBuffers(HANDLE);
+IMPORT BOOL SetEndOfFile(HANDLE);
 
 typedef struct {
     DWORD length, baud, flags;

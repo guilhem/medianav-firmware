@@ -138,6 +138,7 @@ void lab_reset(void)
 {
     ui = (Dashboard){.page = HOME, .phone = LAB_PHONE_UNPLUGGED, .info.battery = -1,
                      .volume = 6, .unmuted = 6, .minutes = -1};
+    blue_reset(&ui.bluetooth, BLUE_ABSENT);
     micom_audio(&ui.audio, NULL, 0);
     trip_read(&ui.trip, NULL, 0);
 }
@@ -175,6 +176,7 @@ void lab_set_player(enum LabPlayer player)
 }
 
 int lab_volume(void) { return ui.volume; }
+int lab_silent(void) { return ui.standby || ui.muted; }
 int lab_night(void) { return ui.theme ? ui.theme == 2 : ui.lights != 1; }
 int lab_standby(void) { return ui.standby || ui.dark; }
 
@@ -282,12 +284,17 @@ void button(LabRect r, const char *label, int action, int arg, int selected)
             if (!ui.enabled || !audio_request(&test, (LabRequest){action, arg}, &ui.audio, 0))
                 action = LAB_NONE;
         }
+        unsigned value;
+        if (action == LAB_BLUE_COMMAND && !blue_command(&ui.bluetooth, arg, &value))
+            action = LAB_NONE;
         buttons[count++] = (Button){{r, label, selected}, action, arg};
     }
 }
 
 static int tab(void)
 {
+    if (ui.page == CALL)
+        return -1;
     if (ui.page == TRACKS || ui.page == VIDEO)
         return MEDIA;
     if (ui.page == PRESETS || ui.page == STATIONS)
@@ -300,8 +307,35 @@ static int video(void)
     return !ui.connected && ui.player != LAB_NO_PLAYER;
 }
 
+int lab_bluetooth_source(void)
+{
+    return ui.audio.source == 5;
+}
+
+static int bluetooth_music(void)
+{
+    return lab_bluetooth_source() && ui.bluetooth.status != BLUE_ABSENT;
+}
+
+static void call_layout(void)
+{
+    enum BlueCall call = ui.bluetooth.call;
+    if (call == BLUE_RINGING) {
+        button((LabRect){44, 236, 346, 112}, "Répondre", LAB_BLUE_COMMAND, BLUE_ANSWER, 1);
+        button((LabRect){410, 236, 346, 112}, "Refuser", LAB_BLUE_COMMAND, BLUE_REJECT, -1);
+    } else if (call == BLUE_DIALING || call == BLUE_TALKING) {
+        button((LabRect){44, 236, 712, 112}, "Raccrocher", LAB_BLUE_COMMAND, BLUE_HANGUP, 1);
+    }
+}
+
 static void media_layout(void)
 {
+    if (bluetooth_music()) {
+        button((LabRect){44, 236, 204, 112}, "Précédent", LAB_BLUE_COMMAND, BLUE_PREVIOUS, -1);
+        button((LabRect){258, 236, 284, 112}, "Lecture / pause", LAB_BLUE_COMMAND, BLUE_TOGGLE, 1);
+        button((LabRect){552, 236, 204, 112}, "Suivant", LAB_BLUE_COMMAND, BLUE_NEXT, -1);
+        return;
+    }
     if (ui.phone == LAB_PHONE_STORAGE && ui.page != VIDEO)
         return usb_layout();
     if (video()) {
@@ -338,7 +372,10 @@ static void layout(void)
         button((LabRect){30 + 188 * i, 397, 176, 54}, pages[i], i == RADIO ? OPEN_RADIO : GO, i, tab() == i);
     button((LabRect){652, 19, 124, 54}, "Veille", DARK, 1, -1);
     const struct PhoneStatus *phone = &phones[ui.phone];
-    if (phone->action)
+    if (ui.bluetooth.call) {
+        if (ui.page != CALL)
+            button((LabRect){435, 19, 198, 54}, "Appel", GO, CALL, 1);
+    } else if (phone->action)
         button((LabRect){435, 19, 198, 54}, call_status() ? call_status() : phone->button, phone->action, 0, 1);
     switch (ui.page) {
     case HOME:
@@ -355,6 +392,9 @@ static void layout(void)
     case TRACKS:
     case VIDEO:
         media_layout();
+        break;
+    case CALL:
+        call_layout();
         break;
     default:
         settings_layout();
@@ -390,6 +430,10 @@ static LabRequest activate(int action, int arg)
     case GAIN: ui.volume += arg; break;
     case PHONE_MUTE: ui.volume = ui.volume ? 0 : ui.unmuted; break;
     case VIDEO_FORMAT: ui.mkv = arg; ui.player = LAB_USB_READY; break;
+    case LAB_SOURCE:
+        if (arg == SRC_BLUETOOTH)
+            go(MEDIA);
+        return (LabRequest){LAB_SOURCE, arg};
     case LAB_STORE:
         ui.saving = 0;
         return (LabRequest){LAB_STORE, arg};
@@ -423,8 +467,15 @@ LabRequest lab_key(unsigned key, int projected)
     /* MicomManager already owns the physical volume, mute and power keys. */
     if (lab_standby())
         return (LabRequest){0};
+    if ((key == 10 || key == 11) && (ui.phone_keys & (1u << (LAB_VOICE - LAB_PREVIOUS))) &&
+        !lab_bluetooth_call() && !ui.info.call)
+        return (LabRequest){LAB_VOICE, key == 11};
     if (key == 6 || key == 7) {
+        if (lab_bluetooth_call() || ui.info.call)
+            return (LabRequest){0};
         int step = key == 6 ? 1 : -1;
+        if (bluetooth_music())
+            return (LabRequest){LAB_BLUE_COMMAND, key == 6 ? BLUE_NEXT : BLUE_PREVIOUS};
         int radio = ui.enabled && ui.audio.source == 0;
         if (projected ? !radio || ui.playback == LAB_PLAYING : ui.connected && ui.page == MEDIA) {
             int slot = key == 6 ? 2 : 0;
@@ -457,8 +508,9 @@ LabRequest lab_key(unsigned key, int projected)
         go(ui.page == RADIO ? STATIONS : ui.page == STATIONS ? PRESETS : RADIO);
     else if (key == 3 && ui.enabled && ui.audio.source >= 0) {
         int source = !ui.audio.source ? (ui.audio.band ? SRC_AUX : SRC_AM) :
-                     ui.audio.source == 1 ? SRC_USB : SRC_FM;
-        go(RADIO);
+                     ui.audio.source == 1 ? SRC_USB :
+                     ui.audio.source == 2 && ui.bluetooth.remote == 1 ? SRC_BLUETOOTH : SRC_FM;
+        go(source == SRC_BLUETOOTH ? MEDIA : RADIO);
         return (LabRequest){LAB_SOURCE, source};
     } else if (key == 8)
         return activate(OPEN_RADIO, 0);
@@ -505,6 +557,14 @@ static void header(void)
 
 static void media_draw(void)
 {
+    if (bluetooth_music()) {
+        panel((LabRect){24, 94, 752, 274});
+        text(46, 128, CAPTION, "AUDIO BLUETOOTH", p->accent);
+        text(46, 180, DISPLAY, "Musique du téléphone", p->ink);
+        text(47, 216, BODY, ui.bluetooth.remote == 1 ? "Lecteur connecté." :
+             "Aucun lecteur Bluetooth connecté.", p->low);
+        return;
+    }
     if (ui.phone == LAB_PHONE_STORAGE && ui.page != VIDEO)
         return usb_draw();
     panel((LabRect){24, 94, 474, 274});
@@ -531,7 +591,8 @@ static void media_draw(void)
          "État non communiqué.", p->low);
     if (ui.connected && !(ui.phone_keys & 7))
         text(47, 314, BODY, "Commandes indisponibles.", p->low);
-    text(536, 128, CAPTION, ui.connected ? "AUDIO TÉLÉPHONE" : "VOLUME À LA REPRISE", p->accent);
+    text(536, 128, CAPTION, ui.save_error ? "NON ENREGISTRÉ" :
+         ui.connected ? "AUDIO TÉLÉPHONE" : "VOLUME À LA REPRISE", ui.save_error ? p->caution : p->accent);
     char digits[12] = "";
     text(536, 211, DISPLAY, number(digits + 11, ui.volume), p->ink);
     for (int i = 0; i < 10; ++i)
@@ -613,6 +674,18 @@ static void home(void)
     notification();
 }
 
+static void call_draw(void)
+{
+    static const char *const titles[] = {"Appel terminé", "Appel entrant", "Appel sortant", "Appel en cours"};
+    panel((LabRect){24, 94, 752, 274});
+    text(46, 128, CAPTION, "TÉLÉPHONE BLUETOOTH", p->accent);
+    centered((LabRect){24, 134, 752, 70}, DISPLAY, titles[ui.bluetooth.call], p->ink);
+    if (ui.bluetooth.call == BLUE_TALKING)
+        centered((LabRect){24, 200, 752, 30}, BODY, ui.bluetooth.car_audio < 0 ?
+                 "Connexion audio…" : ui.bluetooth.car_audio == 0 ?
+                 "Son sur le téléphone" : "Son sur la voiture", p->low);
+}
+
 static void draw_button(int index)
 {
     const Button *b = buttons + index;
@@ -633,7 +706,8 @@ static void draw_button(int index)
             r.height -= 14;
         }
         const char *label = b->control.label;
-        enum Font size = (label[0] && !label[1]) || b->action == LAB_SOURCE ? TITLE : BUTTON;
+        enum Font size = (label[0] && !label[1]) || b->action == LAB_SOURCE ||
+                         b->action == LAB_BLUE_COMMAND ? TITLE : BUTTON;
         centered(r, size, label, ink);
     }
 }
@@ -662,6 +736,7 @@ void lab_draw(unsigned short *pixels)
     case MEDIA:
     case TRACKS:
     case VIDEO: media_draw(); break;
+    case CALL: call_draw(); break;
     default: settings_draw(); break;
     }
     for (int i = 0; i < count; ++i)

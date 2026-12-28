@@ -20,7 +20,7 @@ DEST = Path("private/overlay")
 TEST_KEY = "da98bf760f09cfc01d70a868a80c36123f6da802440fad907ff3db35f0a3819d"
 
 
-def certificate(data):
+def certificate(data, *, jvc_test=False):
     # OpenSSL converts legacy timezone offsets to UTC without modifying the signed certificate.
     result = subprocess.run(["openssl", "x509", "-dateopt", "iso_8601", "-dates", "-pubkey"],
                             input=data, capture_output=True, check=True, timeout=10,
@@ -34,19 +34,27 @@ def certificate(data):
     if not before <= datetime.now(timezone.utc) <= after:
         sys.exit("Receiver certificate is outside its validity period. Check UTC.")
     der = pem.load_pem_public_key(public).public_bytes(pem.Encoding.DER, pem.PublicFormat.SubjectPublicKeyInfo)
-    if sha256(der).hexdigest() == TEST_KEY:
+    fixture = sha256(der).hexdigest() == TEST_KEY
+    if jvc_test and not fixture:
+        sys.exit("Expected the RT interoperability fixture.")
+    if fixture and not jvc_test:
         sys.exit("The RT test identity is not a deployable receiver identity.")
     return marker + body, public
 
 
-def identity(bundle):
+def identity(bundle, *, jvc_test=False):
     parts = re.fullmatch(
         rb"\s*(-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----)\s*"
         rb"(-----BEGIN ((?:RSA )?PRIVATE KEY)-----\s+[A-Za-z0-9+/=\s]+-----END \3-----)\s*", bundle)
     if not parts:
-        sys.exit("MEDIANAV_UNIT_PEM must contain one certificate followed by one unencrypted RSA key.")
+        sys.exit("Receiver identity must contain one certificate followed by one unencrypted RSA key.")
+    if jvc_test:
+        # Match both pinned RT files, including the certificate and all key bytes.
+        fixture = (parts[1] + b"\n" + parts[2]).replace(b"\r\n", b"\n")
+        if sha256(fixture).hexdigest() != "8f9d24f8997c7b94da995ed845a276d5cd31c351f3e3aa67b3a25740bc7e6df2":
+            sys.exit("Expected the pinned RT interoperability fixture.")
     try:
-        cert, public = certificate(parts[1])
+        cert, public = certificate(parts[1], jvc_test=jvc_test)
         key = pem.load_pem_private_key(parts[2], password=None)
         if (not isinstance(key, rsa.RSAPrivateKey) or not 1024 <= key.key_size <= 4096 or
                 key.public_key().public_bytes(pem.Encoding.PEM, pem.PublicFormat.SubjectPublicKeyInfo) != public):
@@ -86,7 +94,7 @@ def package():
     except BaseException:
         shutil.rmtree(DEST)
         raise
-    print("Private overlay ready in private/overlay. Contains a private key. No phone.pin.")
+    print("Private overlay ready in private/overlay. Contains a private key.")
 
 
 if __name__ == "__main__":

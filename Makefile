@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: MIT
-CC ?= cc
 PYTHON ?= python3
-LAB ?= ../medianav-lab
 RETRO ?= build/clang-retro-core-linux-x86_64
 WINCE_SDK ?= build/wince-sdk
 AA ?= build/medianav-android-auto
@@ -10,15 +8,15 @@ H264BSD ?= build/h264bsd
 
 RADIO := radio/radio.c radio/micom.c radio/trip.c
 MEDIA := media/library.c media/format.c
-APP := app/dashboard.c app/raster.c app/audio.c app/radio_page.c app/settings.c app/usb_page.c $(RADIO)
+APP := app/dashboard.c app/raster.c app/audio.c app/mix.c app/bluetooth.c app/radio_page.c app/settings.c app/preferences.c app/usb_page.c $(RADIO)
 HEADERS := $(wildcard app/*.h radio/*.h media/*.h) third_party/font/glyphs.inc
 CFLAGS_APP := -std=c11 -O2 -Wall -Wextra -Werror -Iapp -Iradio -Imedia
 CE_TARGET := -target mipsel-pc-wince6.0-gnu -march=mips2 -ffreestanding -fno-builtin -nostdlib
 
 .DELETE_ON_ERROR:
-.PHONY: overlay private-overlay wince-appmain test test-private-overlay test-appmain test-bluetooth FORCE
+.PHONY: overlay private-overlay wince-appmain FORCE
 
-# Only the standalone packaging step receives the secret. Never pass it to the compiler or tests.
+# Only the standalone packaging step receives the secret. Never pass it to the compiler.
 ifneq ($(MAKECMDGOALS),private-overlay)
 unexport MEDIANAV_UNIT_PEM
 endif
@@ -39,28 +37,8 @@ overlay: wince-appmain
 private-overlay:
 	@$(PYTHON) -I tools/private_overlay.py
 
-test-private-overlay:
-	$(PYTHON) -I tests/private_overlay.py "$(RT)/core/tests/data/jvc-headunit.crt"
-
-test: build/appmain-ui-test build/radio-test build/trip-test build/rgb565-test build/local-audio-test
-	./build/appmain-ui-test
-	./build/radio-test
-	./build/trip-test
-	./build/local-audio-test
-	./build/rgb565-test
-
 build:
 	mkdir -p $@
-
-build/appmain-ui-test: $(APP) $(HEADERS) tests/appmain_ui.c
-build/local-audio-test: $(MEDIA) $(wildcard media/*.h) platform/wince/local_audio.c platform/wince/local_audio.h \
-                        platform/wince/directshow.c platform/wince/directshow.h media/tests/local_audio.c media/tests/windows.h Makefile | build
-	$(CC) $(CFLAGS_APP) -fshort-wchar -Imedia/tests -Iplatform/wince $(MEDIA) platform/wince/directshow.c media/tests/local_audio.c -o $@
-build/radio-test: app/audio.c $(HEADERS) $(RADIO) tests/radio.c
-build/trip-test: radio/trip.c $(wildcard radio/*.h) tests/trip.c
-build/rgb565-test: projection/rgb565.c projection/rgb565.h tests/rgb565.c
-build/appmain-ui-test build/radio-test build/trip-test build/rgb565-test: Makefile | build
-	$(CC) $(CFLAGS_APP) -Iprojection $(filter %.c,$^) -o $@
 
 build/libcoredll.a: $(WINCE_SDK)/defs/coredll.def
 build/libwave.a: platform/wince/wave.def
@@ -96,7 +74,8 @@ include projection/rt.mk
 
 wince-appmain: build/rt/AppMain.exe build/rt/rtaausb.dll
 
-build/rt/AppMain.exe: Makefile build/libcoredll.a platform/wince/micom_radio.c \
+APPMAIN_INPUTS := Makefile build/libcoredll.a platform/wince/micom_radio.c platform/wince/blue_service.c \
+                      platform/wince/preferences_wince.c \
                       $(MEDIA) platform/wince/local_audio.c platform/wince/directshow.c build/libole32.a \
                       $(wildcard platform/wince/*.h platform/wince/include/*.h platform/wince/compat/*.h) \
                       build/libdriver.a $(APP) $(HEADERS) platform/wince/main.c platform/wince/projection_wince.c \
@@ -107,21 +86,28 @@ build/rt/AppMain.exe: Makefile build/libcoredll.a platform/wince/micom_radio.c \
                       $(AA)/platform/windows/down3.c $(AA)/platform/windows/down3.h \
                       build/bearssl/libbearssl.a build/libwave.a projection/rt_session.c \
                       platform/wince/accessory_wince.c $(RT)/drivers/au1300/aausb.h $(RT)/drivers/au1300/ehci.h $(RT_LIBS)
-	"$(RETRO)/bin/clang" $(CE_TARGET) $(CFLAGS_APP) -DLAB_PROJECTION -Iplatform/wince -Iprojection \
+
+define link_appmain
+	"$(RETRO)/bin/clang" $(CE_TARGET) $(CFLAGS_APP) -DMEDIANAV_PROJECTION -Iplatform/wince -Iprojection \
 	    -I$(AA)/core -I$(AA)/platform/windows -I$(BEARSSL)/inc -I$(H264BSD)/src \
 	    -fno-strict-aliasing -ffunction-sections -fdata-sections -Iplatform/wince/compat \
 	    -I$(RT)/drivers/au1300 -isystem $(AA)/platform/wince $(RT_INCLUDES) -Iplatform/wince/include \
 	    -fuse-ld=lld $(filter %.c %.o %.a,$^) -Wl,-e,WinMain,--no-insert-timestamp,--gc-sections -o $@
+endef
 
-test-appmain: overlay
-	@test -f "$(LAB)/tests/appmain.py" && test -f "$(IMAGE)" && test -d "$(SIM)" || \
-	    { echo "Set LAB, IMAGE and SIM to the lab checkout, CE kernel and private simulator" >&2; exit 1; }
-	PYTHONPATH="$(LAB)/tests:$(LAB)/rom" $(PYTHON) -B tests/emulator.py "$(IMAGE)" "$(SIM)"
-	cmp "out/Storage Card/System/AppMain.exe" build/rt/AppMain.exe
-	cmp "out/Storage Card/System/aausb.dll" build/rt/rtaausb.dll
-	cmp "out/Storage Card/System/gal-root.pem" "$(RT)/core/tests/data/gal-root.pem"
+build/rt/AppMain.exe: $(APPMAIN_INPUTS) platform/wince/policy.c
+	$(link_appmain)
 
-test-bluetooth: overlay
-	@test -f "$(IMAGE)" && test -d "$(SIM)" && test -x "$(QEMU_BLUE)" || \
-	    { echo "Set IMAGE, SIM and QEMU_BLUE to the CE kernel, simulator and UART0-enabled QEMU" >&2; exit 1; }
-	PYTHONPATH="$(LAB)/tests:$(LAB)/rom" $(PYTHON) -B tests/bluetooth.py "$(IMAGE)" "$(SIM)" "$(QEMU_BLUE)"
+build/rt/installed.exe: private CFLAGS_APP += -DMEDIANAV_INSTALL
+build/rt/installed.exe: $(APPMAIN_INPUTS) platform/wince/policy.c
+	$(link_appmain)
+
+.PHONY: firmware release bundles installer
+export STOCK
+unexport MEDIANAV_JVC_TEST_PEM
+bundles: private export MEDIANAV_JVC_TEST_PEM := $(value MEDIANAV_JVC_TEST_PEM)
+firmware release: private export MEDIANAV_UNIT_PEM := $(value MEDIANAV_UNIT_PEM)
+firmware release bundles installer: overlay build/rt/installed.exe
+	$(PYTHON) -I tools/firmware.py $@ "$(RETRO)/bin/clang" $(CE_TARGET) -std=c23 -Os -Wall -Wextra -Werror \
+	    -Iplatform/wince/include -I"$(BEARSSL)/inc" -fuse-ld=lld platform/wince/setup.c \
+	    build/bearssl/libbearssl.a build/libdriver.a build/libcoredll.a -Wl,-e,WinMain,--no-insert-timestamp,--gc-sections

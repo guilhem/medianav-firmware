@@ -2,6 +2,7 @@
 #include <windows.h>
 #include "audio.h"
 #include "micom_radio.h"
+#include "policy.h"
 
 IMPORT HWND FindWindowW(const wchar_t *, const wchar_t *);
 IMPORT BOOL PostMessageW(HWND, unsigned, unsigned, long);
@@ -23,6 +24,16 @@ static int post(HWND target, unsigned code, unsigned value)
     return posted;
 }
 
+/* MicomManager owns the hands-free echo canceller and both PCM devices. */
+void micom_voice(int on)
+{
+    static HWND active;
+    if (active != manager)
+        active = NULL;
+    if (manager && on != !!active && post(manager, 0x67, on))
+        active = on ? manager : NULL;
+}
+
 void micom_ready(void)
 {
     /* The manager defers steering keys until AppMain announces its window. */
@@ -34,11 +45,8 @@ static int control(LabRequest request, const MicomAudio *a)
 {
     static AudioCommand command;
     static int enabled = -1;
-    if (enabled < 0) {
-        /* Only the disposable QEMU fixture supplies this marker. */
-        DWORD attr = GetFileAttributesW(L"\\Storage Card\\System\\qemu-audio.lab");
-        enabled = attr != (DWORD)-1 && !(attr & 0x10);
-    }
+    if (enabled < 0)
+        enabled = policy_audio();
     HWND target = enabled ? FindWindowW(L"MGRMCM", NULL) : NULL;
     if (target != manager) {
         command.status = 0;
@@ -81,24 +89,6 @@ static HANDLE open_mapping(const wchar_t *name)
         return NULL;
     }
     return mapping;
-}
-
-int bluetooth_poll(void)
-{
-    /* Blue.exe creates both objects even with no controller attached. Never read contacts. */
-    static int previous = -1;
-    HANDLE service = open_mapping(L"BlueEarth");
-    HANDLE browser = service ? open_mapping(L"BlueEarthBrowse") : NULL;
-    int present = service && browser;
-    if (browser)
-        CloseHandle(browser);
-    if (service)
-        CloseHandle(service);
-    if (previous != present) {
-        previous = present;
-        NKDbgPrintfW(L"LAB AppMain Bluetooth service=%d\n", present);
-    }
-    return lab_set_bluetooth(present);
 }
 
 int micom_poll(LabRequest request)

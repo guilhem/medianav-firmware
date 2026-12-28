@@ -10,4 +10,3 @@ int accessory_attached(HANDLE device);
 BOOL start_accessory(HANDLE device);
 int connect_accessory(HANDLE device, DWORD timeout);
 BOOL stop_accessory(HANDLE device);
-BOOL read_stick(void);

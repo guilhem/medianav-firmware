@@ -11,5 +11,5 @@ int projection_touch(int action, int x, int y);
 void projection_night(int enabled);
 void projection_driving(unsigned restrictions);
 void projection_volume(void);
-void projection_action(enum LabAction action);
+void projection_action(LabRequest request);
 void projection_tick(void);

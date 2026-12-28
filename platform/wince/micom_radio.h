@@ -4,6 +4,6 @@
 
 /* CE window thread only. */
 void micom_ready(void);
+void micom_voice(int on);
 int micom_poll(LabRequest request);
 void micom_return_to_radio(void);
-int bluetooth_poll(void);

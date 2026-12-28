@@ -8,6 +8,7 @@
 #include <wincrypt.h>
 #include "aa.h"
 #include "phone_media.h"
+#include "policy.h"
 #include "dashboard.h"
 
 void plat_mic_request(void);
@@ -17,9 +18,8 @@ enum { POLL_MS = 10 };
 static rtaa_receiver *receiver;
 static rtaa_wince port;
 static rtaa_transport usb;
-static char cert[4096], key[4096], ca[4096];
-static int pinned;
-static BYTE pin[32];
+static char cert[4096], key[4096];
+static rtaa_tls_config tls;
 static unsigned bindings;
 static LabPhoneInfo info;
 static int dark, sensor_due, recover, video_open;
@@ -52,15 +52,6 @@ static int entropy(void *ctx, uint8_t *bytes, size_t size)
     return CryptReleaseContext(provider, 0) && ok ? 0 : -1;
 }
 
-static int verify_phone(void *ctx, const uint8_t fingerprint[32])
-{
-    (void)ctx;
-    if (!memcmp(pin, fingerprint, sizeof pin))
-        return 0;
-    NKDbgPrintfW(L"LAB RT pin rejected\n");
-    return -1;
-}
-
 static BOOL load_pem(const wchar_t *path, char *buffer)
 {
     HANDLE file = CreateFileW(path, GENERIC_READ, 1, NULL, OPEN_EXISTING, 0, NULL);
@@ -80,22 +71,23 @@ int rt_init(void)
         !load_pem(L"\\Storage Card\\System\\unit.key", key))
         return -1;
 
-    HANDLE f = CreateFileW(L"\\Storage Card\\System\\phone.pin", GENERIC_READ, 1, NULL,
-                           OPEN_EXISTING, 0, NULL);
-    pinned = f != INVALID_HANDLE_VALUE;
-    if (!pinned) {
-        /* Only a missing file selects Google trust. Never retry a rejected peer with a pin. */
-        if (GetLastError() != ERROR_FILE_NOT_FOUND ||
-            !load_pem(L"\\Storage Card\\System\\gal-root.pem", ca))
-            return -1;
-        NKDbgPrintfW(L"LAB RT trust Google root\n");
-    } else {
-        DWORD high = 0, size = 0;
-        BOOL ok = GetFileSize(f, &high) == sizeof pin && !high && ReadFile(f, pin, sizeof pin, &size, NULL);
-        if (!CloseHandle(f) || !ok || size != sizeof pin)
-            return -1;
-        NKDbgPrintfW(L"LAB RT trust phone pin\n");
-    }
+    tls = (rtaa_tls_config){
+        .memory = {NULL, allocate, release}, .random = entropy,
+        .certificate = (const BYTE *)cert, .certificate_size = strlen(cert) + 1,
+        .private_key = (const BYTE *)key, .private_key_size = strlen(key) + 1,
+    };
+    return policy_phone(&tls);
+}
+
+int google_phone(rtaa_tls_config *config)
+{
+    static char ca[4096];
+    if (!load_pem(L"\\Storage Card\\System\\gal-root.pem", ca))
+        return -1;
+    config->trust_policy = RTAA_TLS_ANDROID_AUTO_CA;
+    config->ca = (const BYTE *)ca;
+    config->ca_size = strlen(ca) + 1;
+    NKDbgPrintfW(L"LAB RT trust Google root\n");
     return 0;
 }
 
@@ -159,6 +151,7 @@ static void voice(void *ctx, bool started)
 {
     (void)ctx;
     mic.voice = started;
+    plat_voice(mic.voice || mic.open);
     plat_mic(mic.voice || mic.open);
 }
 
@@ -170,6 +163,7 @@ static int capture(void *ctx, bool open, uint32_t rate, bool ec, bool anc)
     if (rate != 16000)
         return RTAA_ENOTSUP;
     mic.open = open;
+    plat_voice(mic.voice || mic.open);
     mic.size = mic.second = mic.us = mic.stalled = 0;
     if (open)
         plat_mic_request();
@@ -178,8 +172,7 @@ static int capture(void *ctx, bool open, uint32_t rate, bool ec, bool anc)
     return RTAA_OK;
 }
 
-/* Preserve the same PCM timeline as the dashboard audio test. The next
-   acknowledgement can unblock a packet even without another capture event. */
+/* An acknowledgement can unblock a packet even without another capture event. */
 static void drain(void)
 {
     while (mic.open) {
@@ -290,15 +283,8 @@ int rt_begin(HANDLE dev, int night, unsigned restrictions)
     info = (LabPhoneInfo){.battery = -1};
     dark = night;
     sensor_due = recover = bindings = video_open = mic.voice = 0;
-    const rtaa_allocator memory = {NULL, allocate, release};
     rtaa_receiver_config c = {
-        .memory = memory, .memory_limit = 2 * 1024 * 1024,
-        .tls = {.memory = memory, .certificate = (const BYTE *)cert, .certificate_size = strlen(cert) + 1,
-                .private_key = (const BYTE *)key, .private_key_size = strlen(key) + 1,
-                .random = entropy,
-                .trust_policy = pinned ? RTAA_TLS_CA_HOSTNAME : RTAA_TLS_ANDROID_AUTO_CA,
-                .peer_fingerprint = pinned ? verify_phone : NULL,
-                .ca = pinned ? NULL : (const BYTE *)ca, .ca_size = pinned ? 0 : strlen(ca) + 1},
+        .memory = tls.memory, .memory_limit = 2 * 1024 * 1024, .tls = tls,
         .sink = {.tls_diagnostics = tls_diagnostics, .start = start, .data = data, .stop = stop, .video_focus = focus, .audio_focus = sound,
                  .microphone = capture, .voice_session = voice, .sensor_start = subscribe, .sensor_stop = unsubscribe,
                  .media_status = status, .media_metadata = metadata, .media_info_reset = reset,
@@ -311,7 +297,7 @@ int rt_begin(HANDLE dev, int night, unsigned restrictions)
             [RTAA_MIC] = {AA_CH_MIC, 4096}, [RTAA_MEDIA_INFO] = {9, AA_VIDEO_MSG_MAX},
             [RTAA_PHONE] = {10, 65536},
         },
-        .name = "Media Nav Lab", .manufacturer = "Lab", .model = "CE",
+        .name = "Media Nav", .manufacturer = "MediaNav Firmware", .model = "Evolution",
         .io_timeout_ms = POLL_MS, .write_timeout_ms = 2000, .version_write_timeout_ms = 5000,
         .heartbeat_ms = 1000, .session_timeout_ms = 10000, .idle_ping_after_open = true,
         .initial_video_focus = true, .video_fps = 30, .microphone_status_first = true,
@@ -382,9 +368,14 @@ void aa_touch(int action, int x, int y)
     rtaa_receiver_touch(receiver, action, 0, x, y, plat_time_us());
 }
 
-void aa_phone_key(unsigned slot, int down)
+void aa_phone_key(unsigned slot, int long_press)
 {
-    rtaa_receiver_key(receiver, phone_codes[slot], down, plat_time_us());
+    uint32_t code = phone_codes[slot];
+    /* RT reports a classified long press as a single event with no held key. */
+    if (long_press)
+        rtaa_receiver_key_long_press(receiver, code, plat_time_us());
+    else if (rtaa_receiver_key(receiver, code, true, plat_time_us()) == RTAA_OK)
+        rtaa_receiver_key(receiver, code, false, plat_time_us());
 }
 
 void aa_night(int enabled)
