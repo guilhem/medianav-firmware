@@ -6,12 +6,11 @@
 enum { ROW_TOP = 150, ROW_STEP = 80, ROW_HEIGHT = 73 };
 
 static const struct Row {
-    const char *label;
+    enum TextId label;
     enum Setting setting;
-} sound[] = {{"Fader avant / arrière", FADER}, {"Balance gauche / droite", BALANCE},
-             {"Volume automatique", AUTO_VOLUME}},
-  tone[] = {{"Graves", BASS}, {"Médiums", MID}, {"Aigus", TREBLE}},
-  options[] = {{"RDS (FM)", RDS}, {"Infos trafic (TA)", TRAFFIC}, {"Mode régional", REGIONAL}};
+} sound[] = {{T_FADER, FADER}, {T_BALANCE, BALANCE}, {T_AUTO_VOLUME, AUTO_VOLUME}},
+  tone[] = {{T_BASS, BASS}, {T_MID, MID}, {T_TREBLE, TREBLE}},
+  options[] = {{T_RDS, RDS}, {T_TRAFFIC, TRAFFIC}, {T_REGIONAL, REGIONAL}};
 
 static const struct Row *rows(void)
 {
@@ -43,17 +42,20 @@ void settings_layout(void)
         back_button();
     switch (ui.page) {
     case SETTINGS: {
+        static const char *const languages[] = {"Français", "English", "Español", "Italiano", "Deutsch"};
+        for (unsigned i = 0; i < LANG_COUNT; ++i)
+            button((LabRect){166 + 124 * (int)i, 88, 114, 52}, languages[i], LANGUAGE, i, ui.language == i);
         static const struct {
-            const char *label;
+            enum TextId label;
             enum Page page;
             enum Icon symbol;
-        } menu[] = {{"Son", SOUND, SPEAKER}, {"Tonalité", TONE, TONE_BARS},
-                    {"Options radio", OPTIONS, RECEIVER}, {"Apparence", APPEARANCE, SUN},
-                    {"Horloge", CLOCK, CLOCK_FACE}, {"Trajet et éco", TRIP, ROUTE},
-                    {"Bluetooth", BLUETOOTH, BT}, {"Système", SYSTEM, SYSTEM_INFO}};
+        } menu[] = {{T_SOUND, SOUND, SPEAKER}, {T_TONE, TONE, TONE_BARS},
+                    {T_RADIO_OPTIONS, OPTIONS, RECEIVER}, {T_APPEARANCE, APPEARANCE, SUN},
+                    {T_CLOCK, CLOCK, CLOCK_FACE}, {T_TRIP_ECO, TRIP, ROUTE},
+                    {T_BLUETOOTH, BLUETOOTH, BT}, {T_SYSTEM, SYSTEM, SYSTEM_INFO}};
         for (int i = 0; i < 8; i++)
-            control((LabRect){24 + 191 * (i % 4), 88 + 153 * (i / 4), 179, 142},
-                        menu[i].label, GO, menu[i].page, -1, menu[i].symbol, MENU);
+            control((LabRect){24 + 191 * (i % 4), 150 + 122 * (i / 4), 179, 111},
+                    tr(menu[i].label), GO, menu[i].page, -1, menu[i].symbol, MENU);
         break;
     }
     case SOUND:
@@ -70,15 +72,15 @@ void settings_layout(void)
             enum Setting which = options[i].setting;
             int value = setting(which);
             button((LabRect){560, row(i).y + 8, 200, 56},
-                   value < 0 ? "--" : value ? "Activé" : "Désactivé",
+                   value < 0 ? "--" : tr(value ? T_ENABLED : T_DISABLED),
                    value < 0 ? LAB_NONE : value ? LAB_LESS : LAB_MORE, which, value == 1);
         }
         break;
     case APPEARANCE: {
-        static const char *const themes[] = {"Automatique", "Jour", "Nuit"};
+        static const enum TextId themes[] = {T_AUTO_THEME, T_DAY, T_NIGHT};
         static const enum Icon icons[] = {AUTO_THEME, SUN, MOON};
         for (int i = 0; i < 3; i++)
-            control((LabRect){24 + 254 * i, 150, 244, 132}, themes[i], THEME, i, ui.theme == i, icons[i], MENU);
+            control((LabRect){24 + 254 * i, 150, 244, 132}, tr(themes[i]), THEME, i, ui.theme == i, icons[i], MENU);
         break;
     }
     case CLOCK:
@@ -91,19 +93,19 @@ void settings_layout(void)
         }
         break;
     case SYSTEM:
-        icon_button((LabRect){366, 88, 200, 52}, "Bluetooth", GO, BLUETOOTH, -1, BT);
-        icon_button((LabRect){576, 88, 200, 52}, "Quitter", LAB_QUIT, 0, -1, POWER);
+        icon_button((LabRect){366, 88, 200, 52}, tr(T_BLUETOOTH), GO, BLUETOOTH, -1, BT);
+        icon_button((LabRect){576, 88, 200, 52}, tr(T_QUIT), LAB_QUIT, 0, -1, POWER);
         break;
     case BLUETOOTH: {
         enum BlueStatus status = ui.bluetooth.status;
-        icon_button((LabRect){576, 88, 200, 52}, "Actualiser",
+        icon_button((LabRect){576, 88, 200, 52}, tr(T_REFRESH),
                status == BLUE_READY || status == BLUE_TIMEOUT || status == BLUE_OFFLINE ?
                LAB_BLUE_REFRESH : LAB_NONE, 0, -1, RELOAD);
         enum BlueVisibility visibility = ui.bluetooth.visibility;
         int pairing = visibility >= BLUE_OPENING;
         int allowed = pairing ? visibility < BLUE_CLOSING :
                       status == BLUE_READY && ui.bluetooth.paired >= 0;
-        icon_button((LabRect){176, 88, 206, 52}, pairing ? "Annuler" : "Associer",
+        icon_button((LabRect){176, 88, 206, 52}, tr(pairing ? T_CANCEL : T_PAIR),
                     allowed ? LAB_BLUE_PAIR : LAB_NONE, !pairing, allowed && !pairing, pairing ? NONE : PLUS);
         break;
     }
@@ -130,16 +132,16 @@ static void audio_rows(const char *heading)
 {
     title(heading);
     if (!known() || ui.status)
-        centered((LabRect){423, 88, 353, 52}, BUTTON, !known() ? "Gestionnaire indisponible" :
-                 ui.status < 0 ? "Non confirmé" : "En cours...", ui.status > 0 ? p->accent : p->caution);
+        centered((LabRect){423, 88, 353, 52}, BUTTON, tr(!known() ? T_MANAGER_UNAVAILABLE :
+                 ui.status < 0 ? T_UNCONFIRMED : T_IN_PROGRESS), ui.status > 0 ? p->accent : p->caution);
     for (int i = 0; i < 3; i++) {
         LabRect r = row(i);
         panel(r);
         if (ui.page == OPTIONS) {
-            text(48, r.y + 45, TITLE, rows()[i].label, p->ink);
+            text(48, r.y + 45, TITLE, tr(rows()[i].label), p->ink);
             continue;
         }
-        text(48, r.y + 35, TITLE, rows()[i].label, p->ink);
+        text(48, r.y + 35, TITLE, tr(rows()[i].label), p->ink);
         enum Setting which = rows()[i].setting;
         int value = setting(which);
         char label[8] = "--";
@@ -160,21 +162,18 @@ static void audio_rows(const char *heading)
 
 static void appearance(void)
 {
-    title("Apparence");
+    title(tr(T_APPEARANCE));
     panel((LabRect){24, 296, 752, 84});
-    text(48, 330, BODY, "Le mode automatique suit les feux du véhicule.", p->ink);
-    text(48, 360, BODY,
-         ui.vehicle.flags >= 0 && (ui.vehicle.flags & MICOM_LIGHTS) ? "Feux allumés." :
-         ui.vehicle.flags >= 0 ? "Feux éteints." :
-                          "État des feux inconnu : le mode automatique reste en nuit.",
-         p->low);
+    text(48, 330, BODY, tr(T_AUTO_LIGHTS), p->ink);
+    text(48, 360, BODY, tr(ui.vehicle.flags < 0 ? T_LIGHTS_UNKNOWN :
+         ui.vehicle.flags & MICOM_LIGHTS ? T_LIGHTS_ON : T_LIGHTS_OFF), p->low);
 }
 
 static void clock_page(void)
 {
-    title("Horloge");
+    title(tr(T_CLOCK));
     panel((LabRect){24, 150, 352, 233});
-    centered((LabRect){24, 168, 352, 26}, BUTTON, "Heure affichée", p->low);
+    centered((LabRect){24, 168, 352, 26}, BUTTON, tr(T_DISPLAY_TIME), p->low);
     char now[9];
     clock_label(now);
     centered((LabRect){24, 184, 352, 80}, DISPLAY, now, p->ink);
@@ -182,20 +181,20 @@ static void clock_page(void)
     int offset = ui.clock_offset > 720 ? ui.clock_offset - 1440 : ui.clock_offset;
     int size = offset < 0 ? -offset : offset;
     char label[40];
-    char *end = append(label, "Décalage local ");
-    end = append(end, offset < 0 ? "-" : "+");
+    char *end = append(label, tr(T_LOCAL_OFFSET));
+    end = append(end, offset < 0 ? " -" : " +");
     end = append_number(end, size / 60);
     end = append(end, " h ");
     append_two(end, size % 60);
     centered((LabRect){24, 276, 352, 30}, BODY, label, p->ink);
-    centered((LabRect){24, 320, 352, 24}, CAPTION, "L'horloge du véhicule", p->low);
-    centered((LabRect){24, 342, 352, 24}, CAPTION, "n'est pas modifiée.", p->low);
+    centered((LabRect){24, 320, 352, 24}, CAPTION, tr(T_CLOCK_HINT_1), p->low);
+    centered((LabRect){24, 342, 352, 24}, CAPTION, tr(T_CLOCK_HINT_2), p->low);
 
-    static const char *const labels[] = {"Format", "Heures", "Minutes"};
+    static const enum TextId labels[] = {T_FORMAT, T_HOURS, T_MINUTES};
     for (int i = 0; i < 3; i++) {
         LabRect r = {392, row(i).y, 384, ROW_HEIGHT};
         panel(r);
-        text(412, r.y + 45, TITLE, labels[i], p->ink);
+        text(412, r.y + 45, TITLE, tr(labels[i]), p->ink);
     }
 }
 
@@ -253,65 +252,69 @@ int lab_set_bluetooth(const Bluetooth *bt)
 
 static const char *profile(int connected)
 {
-    return connected < 0 ? "Inconnu" : connected ? "Connecté" : "Déconnecté";
+    return tr(connected < 0 ? T_UNKNOWN : connected ? T_CONNECTED : T_DISCONNECTED);
 }
 
 static void bluetooth_page(void)
 {
-    static const char *const states[] = {
-        "Service absent", "Service détecté", "Vérification...", "Sans réponse", "Indisponible", "Prêt", "Vérification..."
+    static const enum TextId states[] = {
+        T_SERVICE_ABSENT, T_SERVICE_DETECTED, T_CHECKING, T_NO_RESPONSE, T_UNAVAILABLE, T_READY, T_CHECKING
     };
-    static const char *const calls[] = {"--", "Entrant", "Sortant", "En cours"};
+    static const enum TextId calls[] = {T_NONE, T_INCOMING, T_OUTGOING, T_ACTIVE};
     const Bluetooth *bt = &ui.bluetooth;
     if (bt->visibility >= BLUE_OPENING) {
         panel((LabRect){24, 150, 752, 233});
         if (bt->visibility != BLUE_VISIBLE) {
-            centered((LabRect){24, 230, 752, 60}, TITLE, bt->visibility == BLUE_OPENING ?
-                     "Activation de la visibilité..." : "Arrêt de la visibilité...", p->ink);
+            centered((LabRect){24, 230, 752, 60}, TITLE,
+                     tr(bt->visibility == BLUE_OPENING ? T_VISIBILITY_ON : T_VISIBILITY_OFF), p->ink);
             return;
         }
         char code[12] = "";
-        centered((LabRect){24, 160, 752, 40}, BODY, "Saisissez ce code sur le téléphone", p->low);
+        centered((LabRect){24, 160, 752, 40}, BODY, tr(T_ENTER_CODE), p->low);
         centered((LabRect){24, 214, 752, 90}, DISPLAY, number(code + 11, bt->pin), p->ink);
-        centered((LabRect){24, 320, 752, 40}, BODY, "Visibilité limitée à 2 minutes.", p->low);
+        centered((LabRect){24, 320, 752, 40}, BODY, tr(T_VISIBILITY_LIMIT), p->low);
         return;
     }
-    system_row(0, "Module Bluetooth", bt->visibility == BLUE_PAIR_FAILED ?
-               "Association impossible" : states[bt->status]);
+    system_row(0, tr(T_BT_MODULE), tr(bt->visibility == BLUE_PAIR_FAILED ? T_PAIR_FAILED : states[bt->status]));
     char digits[12] = "";
-    system_row(1, "Appareils associés", bt->paired < 0 ? "--" : number(digits + 11, bt->paired));
-    system_row(2, "Mains libres", profile(bt->hands_free));
-    system_row(3, "Commandes multimédias", profile(bt->remote));
-    system_row(4, "Appel Bluetooth", calls[bt->call]);
+    system_row(1, tr(T_PAIRED_DEVICES), bt->paired < 0 ? "--" : number(digits + 11, bt->paired));
+    system_row(2, tr(T_HANDS_FREE), profile(bt->hands_free));
+    system_row(3, tr(T_MEDIA_CONTROLS), profile(bt->remote));
+    system_row(4, tr(T_BT_CALL), bt->call ? tr(calls[bt->call]) : "--");
 }
 
 static void system_page(void)
 {
-    title("Système");
-    system_row(0, "Version MediaNav prise en charge", "9.1.3");
-    system_row(1, "Gestionnaire radio", known() ? "Disponible" :
-               ui.audio.source >= 0 ? "Lecture seule" : "Indisponible");
-    system_row(2, "Dernière commande radio",
-               !known() ? "--" : ui.status == 1 ? "En attente" :
-               ui.status < 0 ? "Non confirmée" : "Aucune en attente");
+    title(tr(T_SYSTEM));
+    system_row(0, tr(T_SUPPORTED_VERSION), "9.1.3");
+    system_row(1, tr(T_RADIO_MANAGER), tr(known() ? T_AVAILABLE :
+               ui.audio.source >= 0 ? T_READ_ONLY : T_UNAVAILABLE));
+    system_row(2, tr(T_LAST_COMMAND),
+               !known() ? "--" : tr(ui.status == 1 ? T_PENDING :
+               ui.status < 0 ? T_COMMAND_UNCONFIRMED : T_NONE_PENDING));
     char message[40] = "--";
     if (ui.seen) {
         char *end = append_hex(message, ui.code, 4);
         end = append(end, " / ");
         append_hex(end, ui.value, 8);
     }
-    system_row(3, "Message 0x8064 (code / valeur)", message);
-    system_row(4, "Service Bluetooth", ui.bluetooth.status ? "Détecté" : "Non détecté");
+    system_row(3, tr(T_MESSAGE), message);
+    system_row(4, tr(T_BT_SERVICE), tr(ui.bluetooth.status ? T_DETECTED : T_NOT_DETECTED));
 }
 
 void settings_draw(void)
 {
     if (ui.save_error && (ui.page == APPEARANCE || ui.page == CLOCK))
-        text(370, 119, BODY, "Réglages non enregistrés", p->caution);
+        text(370, 119, BODY, tr(T_SAVE_ERROR), p->caution);
     switch (ui.page) {
-    case SOUND: audio_rows("Son"); break;
-    case TONE: audio_rows("Tonalité"); break;
-    case OPTIONS: audio_rows("Options radio"); break;
+    case SETTINGS:
+        captioned((LabRect){24, 88, 132, ui.save_error ? 28 : 52}, GLOBE, BUTTON, tr(T_LANGUAGE), p->ink);
+        if (ui.save_error)
+            centered((LabRect){16, 116, 148, 24}, CAPTION, tr(T_NOT_SAVED), p->caution);
+        break;
+    case SOUND: audio_rows(tr(T_SOUND)); break;
+    case TONE: audio_rows(tr(T_TONE)); break;
+    case OPTIONS: audio_rows(tr(T_RADIO_OPTIONS)); break;
     case APPEARANCE: appearance(); break;
     case CLOCK: clock_page(); break;
     case SYSTEM: system_page(); break;

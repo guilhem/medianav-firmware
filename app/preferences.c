@@ -17,8 +17,9 @@ static uint32_t checksum(const unsigned char *data)
 
 Preferences preferences_capture(unsigned sequence)
 {
+    /* Each nibble is validated separately. Existing clock-only records select French. */
     Preferences record = {{'M', 'N', 'P', 1, sequence, sequence >> 8,
-                           ui.theme, ui.twelve, ui.clock_offset, ui.clock_offset >> 8,
+                           ui.theme, ui.language << 4 | ui.twelve, ui.clock_offset, ui.clock_offset >> 8,
                            ui.volume, ui.unmuted}};
     uint32_t crc = checksum(record.bytes);
     for (int i = 0; i < 4; ++i)
@@ -34,7 +35,8 @@ static int word(const unsigned char *data)
 int preferences_sequence(const Preferences *record)
 {
     const unsigned char *b = record->bytes;
-    if (memcmp(b, "MNP\1", 4) || b[6] > 2 || b[7] > 1 || word(b + 8) >= 1440 ||
+    if (memcmp(b, "MNP\1", 4) || b[6] > 2 || (b[7] >> 4) >= LANG_COUNT ||
+        (b[7] & 15) > 1 || word(b + 8) >= 1440 ||
         b[10] > 10 || !b[11] || b[11] > 10 || (b[10] && b[10] != b[11]))
         return -1;
     uint32_t crc = word(b + 12) | (uint32_t)word(b + 14) << 16;
@@ -47,7 +49,8 @@ void preferences_restore(const Preferences *record)
         return;
     const unsigned char *b = record->bytes;
     ui.theme = b[6];
-    ui.twelve = b[7];
+    ui.language = b[7] >> 4;
+    ui.twelve = b[7] & 15;
     ui.clock_offset = word(b + 8);
     ui.volume = b[10];
     ui.unmuted = b[11];

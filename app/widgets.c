@@ -206,6 +206,11 @@ void icon(enum Icon symbol, int x, int y, Color ink)
         STROKE(-11,-7, 11,-7, 11,7, -11,7, -11,-7);
         STROKE(-4,10, 4,10);
         break;
+    case GLOBE:
+        ring(x, y, 11, 2, ink);
+        STROKE(-10,0, 10,0);
+        STROKE(0,-10, -4,-5, -4,5, 0,10, 4,5, 4,-5, 0,-10);
+        break;
     }
 }
 

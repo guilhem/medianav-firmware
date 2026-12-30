@@ -21,25 +21,25 @@ static const Palette day = {
     .good = RGB(0, 112, 82), .danger = RGB(184, 32, 55), .bar = RGB(255, 255, 255),
 };
 
-static const char *const pages[] = {"Accueil", "Radio", "Médias", "Réglages"};
+static const enum TextId pages[] = {T_HOME, T_RADIO, T_MEDIA, T_SETTINGS};
 static const enum Icon nav_icons[] = {HOUSE, RECEIVER, MUSIC, SLIDERS};
 
 enum PhoneIndicator { IDLE, BUSY, ONLINE, WARNING };
 static const struct PhoneStatus {
     enum PhoneIndicator indicator;
-    const char *status, *hint, *button;
+    enum TextId status, hint, button;
     enum LabAction action;
 } phones[] = {
-    [LAB_PHONE_READY] = {ONLINE, "Connecté", "Vos applications sont disponibles.", "Reprendre", LAB_RESUME_PHONE},
-    [LAB_PHONE_WAITING] = {BUSY, "Reprise...", "En attente de la première image.", 0, LAB_NONE},
-    [LAB_PHONE_RETRY] = {WARNING, "Sans image", "Le téléphone reste connecté.", "Réessayer", LAB_RESUME_PHONE},
-    [LAB_PHONE_UNPLUGGED] = {IDLE, "Déconnecté", "Branchez votre téléphone en USB.", 0, LAB_NONE},
-    [LAB_PHONE_DETECTING] = {BUSY, "Détection...", "Vérification du port USB en cours.", 0, LAB_NONE},
-    [LAB_PHONE_CONNECTING] = {BUSY, "Connexion...", "Vérifiez votre téléphone.", 0, LAB_NONE},
-    [LAB_PHONE_ENDED] = {IDLE, "Session finie", "Relancez sans retirer le câble.", "Relancer", LAB_RELAUNCH_PHONE},
-    [LAB_PHONE_INTERRUPTED] = {WARNING, "Interrompu", "Vérifiez le téléphone et le câble.", "Relancer", LAB_RELAUNCH_PHONE},
-    [LAB_PHONE_STORAGE] = {IDLE, "Clé USB", "Retirez la clé pour libérer le port.", 0, LAB_NONE},
-    [LAB_PHONE_ERROR] = {WARNING, "Indisponible", "Redémarrez l'application.", 0, LAB_NONE},
+    [LAB_PHONE_READY] = {ONLINE, T_CONNECTED, T_APPS_READY, T_RESUME, LAB_RESUME_PHONE},
+    [LAB_PHONE_WAITING] = {BUSY, T_RESUMING, T_WAIT_FRAME, T_NONE, LAB_NONE},
+    [LAB_PHONE_RETRY] = {WARNING, T_NO_PICTURE, T_STILL_CONNECTED, T_RETRY, LAB_RESUME_PHONE},
+    [LAB_PHONE_UNPLUGGED] = {IDLE, T_DISCONNECTED, T_PLUG_PHONE, T_NONE, LAB_NONE},
+    [LAB_PHONE_DETECTING] = {BUSY, T_DETECTING, T_CHECK_PORT, T_NONE, LAB_NONE},
+    [LAB_PHONE_CONNECTING] = {BUSY, T_CONNECTING, T_CHECK_PHONE, T_NONE, LAB_NONE},
+    [LAB_PHONE_ENDED] = {IDLE, T_SESSION_ENDED, T_RESTART_HINT, T_RESTART, LAB_RELAUNCH_PHONE},
+    [LAB_PHONE_INTERRUPTED] = {WARNING, T_INTERRUPTED, T_CHECK_CABLE, T_RESTART, LAB_RELAUNCH_PHONE},
+    [LAB_PHONE_STORAGE] = {IDLE, T_USB_DRIVE, T_REMOVE_DRIVE, T_NONE, LAB_NONE},
+    [LAB_PHONE_ERROR] = {WARNING, T_UNAVAILABLE, T_RESTART_APP, T_NONE, LAB_NONE},
 };
 
 static Color phone_color(void)
@@ -58,12 +58,12 @@ static Color phone_color(void)
 
 const char *phone_status(void)
 {
-    return phones[ui.phone].status;
+    return tr(phones[ui.phone].status);
 }
 
 const char *phone_hint(void)
 {
-    return phones[ui.phone].hint;
+    return tr(phones[ui.phone].hint);
 }
 
 const char *number(char *end, int value)
@@ -117,11 +117,11 @@ void lab_set_phone_info(const LabPhoneInfo *info)
 
 static const char *call_status(void)
 {
-    static const char *const labels[] = {
-        NULL, "Appel en cours", "Appel en attente", NULL,
-        "Appel entrant", "Conférence", "Micro coupé"
+    static const enum TextId labels[] = {
+        T_NONE, T_CALL_ACTIVE, T_CALL_HELD, T_NONE,
+        T_CALL_INCOMING, T_CONFERENCE, T_MIC_MUTED
     };
-    return (unsigned)ui.info.call < sizeof labels / sizeof *labels ? labels[ui.info.call] : NULL;
+    return (unsigned)ui.info.call < sizeof labels / sizeof *labels ? tr(labels[ui.info.call]) : NULL;
 }
 
 void lab_set_player(enum LabPlayer player)
@@ -294,7 +294,7 @@ void back_button(void)
     int parent = tab();
     if (ui.page == BLUETOOTH && ui.origin == SYSTEM)
         parent = SYSTEM;
-    icon_button((LabRect){24, 88, 140, 52}, "Retour", GO, parent, -1, BACK);
+    icon_button((LabRect){24, 88, 140, 52}, tr(T_BACK), GO, parent, -1, BACK);
 }
 
 int lab_bluetooth_source(void)
@@ -311,10 +311,10 @@ static void call_layout(void)
 {
     enum BlueCall call = ui.bluetooth.call;
     if (call == BLUE_RINGING) {
-        icon_button((LabRect){48, 249, 344, 110}, "Répondre", LAB_BLUE_COMMAND, BLUE_ANSWER, 1, HANDSET);
-        icon_button((LabRect){408, 249, 344, 110}, "Refuser", LAB_BLUE_COMMAND, BLUE_REJECT, -1, HANGUP);
+        icon_button((LabRect){48, 249, 344, 110}, tr(T_ANSWER), LAB_BLUE_COMMAND, BLUE_ANSWER, 1, HANDSET);
+        icon_button((LabRect){408, 249, 344, 110}, tr(T_REJECT), LAB_BLUE_COMMAND, BLUE_REJECT, -1, HANGUP);
     } else if (call == BLUE_DIALING || call == BLUE_TALKING) {
-        icon_button((LabRect){48, 249, 704, 110}, "Raccrocher", LAB_BLUE_COMMAND, BLUE_HANGUP, -1, HANGUP);
+        icon_button((LabRect){48, 249, 704, 110}, tr(T_HANG_UP), LAB_BLUE_COMMAND, BLUE_HANGUP, -1, HANGUP);
     }
 }
 
@@ -323,28 +323,30 @@ static void layout(void)
     count = 0;
     if (lab_standby()) {
         if (!ui.standby)
-            button((LabRect){0, 0, LAB_WIDTH, LAB_HEIGHT}, "Réveiller", DARK, 0, -1);
+            button((LabRect){0, 0, LAB_WIDTH, LAB_HEIGHT}, tr(T_WAKE), DARK, 0, -1);
         return;
     }
     for (int i = 0; i < TABS; i++)
-        control((LabRect){12 + 194 * i, 399, 194, 77}, pages[i], i == RADIO ? OPEN_RADIO : GO,
+        control((LabRect){12 + 194 * i, 399, 194, 77}, tr(pages[i]), i == RADIO ? OPEN_RADIO : GO,
                     i, tab() == i, nav_icons[i], TAB);
     const struct PhoneStatus *phone = &phones[ui.phone];
     if (!ui.banner) {
-        icon_button((LabRect){644, 14, 132, 60}, "Veille", DARK, 1, -1, POWER);
+        icon_button((LabRect){644, 14, 132, 60}, tr(T_STANDBY), DARK, 1, -1, POWER);
         if (ui.bluetooth.call) {
             if (ui.page != CALL)
-                icon_button((LabRect){432, 14, 200, 60}, "Appel", GO, CALL, 1, HANDSET);
-        } else if (phone->action)
-            icon_button((LabRect){432, 14, 200, 60}, call_status() ? call_status() : phone->button,
-                        phone->action, 0, 1, call_status() ? HANDSET : PHONE);
+                icon_button((LabRect){432, 14, 200, 60}, tr(T_CALL), GO, CALL, 1, HANDSET);
+        } else if (phone->action) {
+            const char *call = call_status();
+            icon_button((LabRect){432, 14, 200, 60}, call ? call : tr(phone->button),
+                        phone->action, 0, 1, call ? HANDSET : PHONE);
+        }
     }
     switch (ui.page) {
     case HOME:
-        control((LabRect){24, 88, 370, 224}, "Radio FM", OPEN_RADIO, 0, -1, NONE, AREA);
+        control((LabRect){24, 88, 370, 224}, tr(T_RADIO_FM), OPEN_RADIO, 0, -1, NONE, AREA);
         if (phone->action)
             control((LabRect){406, 88, 370, 224}, "Android Auto", phone->action, 0, -1, NONE, AREA);
-        control((LabRect){24, 324, 752, 59}, "Véhicule", GO, VEHICLE, -1, NONE, AREA);
+        control((LabRect){24, 324, 752, 59}, tr(T_VEHICLE), GO, VEHICLE, -1, NONE, AREA);
         break;
     case VEHICLE:
     case SENSORS:
@@ -392,6 +394,7 @@ static LabRequest activate(int action, int arg)
         break;
     case DARK: ui.dark = arg; break;
     case THEME: ui.theme = arg; break;
+    case LANGUAGE: ui.language = arg; break;
     case CLOCK_FORMAT: ui.twelve = arg; break;
     case CLOCK_ADJUST: ui.clock_offset = (ui.clock_offset + arg + 1440) % 1440; break;
     case SAVE_MODE: ui.saving = !ui.saving; break;
@@ -546,16 +549,18 @@ static void header(void)
     }
     int section = tab();
     int car = vehicle_page(ui.page);
-    const char *name = car ? "Véhicule" : ui.page == CALL ? "Téléphone" :
-                       ui.page == BLUETOOTH ? "Bluetooth" : section == HOME ? "Media Nav" : pages[section];
+    const char *name = car ? tr(T_VEHICLE) : ui.page == CALL ? tr(T_PHONE) :
+                       ui.page == BLUETOOTH ? tr(T_BLUETOOTH) : section == HOME ? "Media Nav" : tr(pages[section]);
     enum Icon symbol = car ? CAR : ui.page == CALL ? HANDSET : ui.page == BLUETOOTH ? BT :
                        section == HOME ? MARK : nav_icons[section];
     round_fill((LabRect){24, 19, 50, 50}, 15, p->accent);
     icon(symbol, 49, 44, p->on_accent);
     if (ui.page == TRIP || ui.page == ECO) {
         text(88, 40, TITLE, name, p->ink);
-        text(88, 64, CAPTION, "Trajet non daté", p->low);
-    } else
+        text(88, 64, CAPTION, tr(T_UNDATED_TRIP), p->low);
+    } else if (text_width(TITLE, name) > 136)
+        text(88, 50, BUTTON, name, p->ink);
+    else
         text(88, 53, TITLE, name, p->ink);
 
     char time[9], digits[12] = "";
@@ -578,8 +583,8 @@ static void header(void)
         int usb = ui.phone == LAB_PHONE_STORAGE;
         fill((LabRect){432, 26, 1, 36}, p->edge);
         icon(usb ? USB : PHONE, 459, 44, phone_color());
-        text(482, 39, CAPTION, usb ? "Port USB" : "Android Auto", p->low);
-        text(482, 61, BUTTON, phones[ui.phone].status, phone_color());
+        text(482, 39, CAPTION, usb ? tr(T_USB_PORT) : "Android Auto", p->low);
+        text(482, 61, BUTTON, phone_status(), phone_color());
     }
 }
 
@@ -599,10 +604,10 @@ static void home(void)
         round_fill((LabRect){182 + 10 * (int)i, 139 - heights[i] / 2, 6, heights[i]}, 3, wave);
     round_fill((LabRect){46, 108, 54, 54}, 16, p == &day ? white : p->accent);
     icon(RECEIVER, 73, 135, blue);
-    text(46, 215, DISPLAY, "Radio FM", white);
+    text(46, 215, DISPLAY, tr(T_RADIO_FM), white);
     if (!ui.audio.source && !ui.audio.band && station->khz) {
         char frequency[RADIO_LABEL];
-        radio_frequency(frequency, station->khz);
+        radio_frequency(frequency, station->khz, decimal_separator());
         text(48, 248, BUTTON, frequency, white);
         if (station->ps[0]) {
             int x = 64 + text_width(BUTTON, frequency);
@@ -610,19 +615,20 @@ static void home(void)
             text(x + 16, 248, BUTTON, station->ps, white);
         }
     } else
-        text(48, 248, BODY, "Stations et mémoires", white);
-    text(48, 288, BUTTON, "Ouvrir la radio", white);
+        text(48, 248, BODY, tr(T_STATIONS_PRESETS), white);
+    text(48, 288, BUTTON, tr(T_OPEN_RADIO), white);
     icon(RIGHT, 355, 281, white);
 
     round_fill((LabRect){406, 88, 370, 224}, 22, p->surface);
     round_fill((LabRect){428, 108, 54, 54}, 16, p->tint);
     icon(PHONE, 455, 135, p->accent);
     disk(508, 135, 4, phone_color());
-    text(522, 141, BUTTON, phone->status, phone_color());
+    text(522, 141, BUTTON, phone_status(), phone_color());
     text(428, 215, DISPLAY, "Android Auto", p->ink);
-    fit_text(430, 248, 324, BODY, call_status() ? call_status() : phone->hint, p->low);
+    const char *call = call_status();
+    fit_text(430, 248, 324, BODY, call ? call : phone_hint(), p->low);
     if (phone->action) {
-        text(430, 288, BUTTON, phone->button, p->accent);
+        text(430, 288, BUTTON, tr(phone->button), p->accent);
         icon(RIGHT, 737, 281, p->accent);
     }
     vehicle_strip();
@@ -630,14 +636,13 @@ static void home(void)
 
 static void call_draw(void)
 {
-    static const char *const titles[] = {"Appel terminé", "Appel entrant", "Appel sortant", "Appel en cours"};
+    static const enum TextId titles[] = {T_CALL_ENDED, T_CALL_INCOMING, T_CALL_OUTGOING, T_CALL_ACTIVE};
     panel((LabRect){24, 88, 752, 295});
-    captioned((LabRect){24, 107, 752, 34}, BT, BUTTON, "Bluetooth", p->accent);
-    centered((LabRect){24, 143, 752, 60}, DISPLAY, titles[ui.bluetooth.call], p->ink);
+    captioned((LabRect){24, 107, 752, 34}, BT, BUTTON, tr(T_BLUETOOTH), p->accent);
+    centered((LabRect){24, 143, 752, 60}, DISPLAY, tr(titles[ui.bluetooth.call]), p->ink);
     if (ui.bluetooth.call == BLUE_TALKING)
-        centered((LabRect){24, 203, 752, 32}, BODY, ui.bluetooth.car_audio < 0 ?
-                 "Connexion audio..." : ui.bluetooth.car_audio == 0 ?
-                 "Son sur le téléphone" : "Son sur la voiture", p->low);
+        centered((LabRect){24, 203, 752, 32}, BODY, tr(ui.bluetooth.car_audio < 0 ?
+                 T_CONNECTING_AUDIO : ui.bluetooth.car_audio == 0 ? T_AUDIO_PHONE : T_AUDIO_CAR), p->low);
 }
 
 static void draw_button(int index)
@@ -730,8 +735,7 @@ void lab_draw(unsigned short *pixels)
             disk(400, 150, 26, night.tint);
         icon(POWER, 400, 150, ui.press.action == DARK ? night.accent : night.low);
         centered((LabRect){24, 175, 752, 92}, DISPLAY, time, night.ink);
-        centered((LabRect){24, 268, 752, 48}, BODY, ui.standby ? "Poste en veille" :
-                 "Touchez l'écran pour revenir", night.low);
+        centered((LabRect){24, 268, 752, 48}, BODY, tr(ui.standby ? T_STANDBY_ACTIVE : T_TAP_TO_RETURN), night.low);
         return;
     }
     fill((LabRect){0, 0, LAB_WIDTH, 395}, p->base);
