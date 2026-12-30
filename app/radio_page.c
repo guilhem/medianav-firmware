@@ -5,18 +5,18 @@ static void preset_layout(void)
 {
     int save = ui.enabled && ui.status != 1 && !ui.audio.source && ui.audio.station.khz && !ui.audio.scanning;
     back_button();
-    icon_button((LabRect){563, 88, 213, 52}, ui.saving ? "Annuler" : "Mémoriser",
+    icon_button((LabRect){563, 88, 213, 52}, tr(ui.saving ? T_CANCEL : T_RADIO_STORE),
            save || ui.saving ? SAVE_MODE : LAB_NONE, 0, ui.saving, ui.saving ? NONE : SAVE);
     for (int i = 0; i < RADIO_PRESETS; i++)
         control((LabRect){24 + i % 4 * 191, 151 + i / 4 * 80, 179, 71},
-               ui.audio.name[i][0] ? ui.audio.name[i] : "Libre", ui.saving ? LAB_STORE : LAB_RECALL, i,
+               ui.audio.name[i][0] ? ui.audio.name[i] : tr(T_RADIO_EMPTY), ui.saving ? LAB_STORE : LAB_RECALL, i,
                ui.audio.preset == i && ui.audio.name[i][0], NONE, SLOT);
 }
 
 static void list_layout(void)
 {
     back_button();
-    icon_button((LabRect){469, 88, 169, 52}, ui.audio.scanning ? "Arrêter" : "Actualiser",
+    icon_button((LabRect){469, 88, 169, 52}, tr(ui.audio.scanning ? T_STOP : T_REFRESH),
            ui.audio.scanning ? LAB_STOP_SCAN : LAB_SCAN, 0, ui.audio.scanning, ui.audio.scanning ? STOP : RELOAD);
     control((LabRect){648, 88, 59, 52}, "<", ui.scroll > 0 ? SCROLL : LAB_NONE, ui.scroll - 1, -1, BACK, SYMBOL);
     control((LabRect){717, 88, 59, 52}, ">", ui.scroll < 3 ? SCROLL : LAB_NONE, ui.scroll + 1, -1, FORWARD, SYMBOL);
@@ -46,8 +46,8 @@ void radio_layout(void)
         button((LabRect){24 + (sources == 4 ? 110 : 88) * i, 88, sources == 4 ? 100 : 80, 52},
                labels[i], LAB_SOURCE, i, selected);
     }
-    icon_button((LabRect){464, 88, 167, 52}, "Mémoires", a->source ? LAB_NONE : GO, PRESETS, -1, SAVE);
-    icon_button((LabRect){641, 88, 135, 52}, "Liste", a->source ? LAB_NONE : GO, STATIONS, -1, LIST);
+    icon_button((LabRect){464, 88, 167, 52}, tr(T_RADIO_PRESETS), a->source ? LAB_NONE : GO, PRESETS, -1, SAVE);
+    icon_button((LabRect){641, 88, 135, 52}, tr(T_RADIO_LIST), a->source ? LAB_NONE : GO, STATIONS, -1, LIST);
 
     control((LabRect){42, 300, 103, 66}, "-", LAB_STEP, -1, -1, MINUS, SYMBOL);
     control((LabRect){154, 300, 103, 66}, "<<", LAB_SEEK, -1, -1, SEEK_DOWN, SYMBOL);
@@ -60,22 +60,23 @@ static void station(const MicomAudio *a)
 {
     panel((LabRect){24, 150, 476, 233});
     if (a->source > 0 && (ui.enabled || a->source != 9)) {
-        text(44, 184, CAPTION, "SOURCE AUDIO", p->accent);
-        text(43, 234, DISPLAY, a->source == 1 ? "Entrée AUX" : a->source == 2 ? "Audio USB" :
-             a->source == 5 ? "Bluetooth" : a->source == 9 ? "Aucune source" : "Autre source", p->ink);
-        text(45, 271, BODY, "Sélectionnez FM ou AM pour écouter la radio.", p->low);
+        text(44, 184, CAPTION, tr(T_RADIO_SOURCE_CAPTION), p->accent);
+        text(43, 234, DISPLAY, tr(a->source == 1 ? T_RADIO_AUX_INPUT :
+             a->source == 2 ? T_RADIO_USB_AUDIO : a->source == 5 ? T_BLUETOOTH :
+             a->source == 9 ? T_RADIO_NO_SOURCE : T_RADIO_OTHER_SOURCE), p->ink);
+        text(45, 271, BODY, tr(T_RADIO_SELECT_BAND), p->low);
         return;
     }
     const RadioStation *s = &a->station;
-    text(44, 184, CAPTION, !ui.enabled ? "TUNER EN LECTURE SEULE" :
-         a->band ? "RADIO AM" : "RADIO FM", p->accent);
+    text(44, 184, CAPTION, tr(!ui.enabled ? T_RADIO_TUNER_READ_ONLY :
+            a->band ? T_RADIO_AM_CAPTION : T_RADIO_FM_CAPTION), p->accent);
     if (!s->khz) {
-        text(44, 232, TITLE, "Radio indisponible", p->ink);
-        text(45, 269, BODY, "En attente des données du poste.", p->low);
+        text(44, 232, TITLE, tr(T_RADIO_UNAVAILABLE), p->ink);
+        text(45, 269, BODY, tr(T_RADIO_WAITING_DATA), p->low);
         return;
     }
     char frequency[RADIO_LABEL];
-    radio_frequency(frequency, s->khz);
+    radio_frequency(frequency, s->khz, decimal_separator());
     if (s->ps[0] || s->text[0]) {
         LabRect badge = {414, 162, 66, 28};
         round_fill(badge, 10, p->tint);
@@ -92,24 +93,33 @@ static void station(const MicomAudio *a)
         line = text_line(45, 257, 431, BODY, line, p->low);
         fit_text(45, 280, 431, BODY, line, p->low);
     } else
-        text(45, 269, BODY, a->scanning ? "Recherche des stations..." :
-             a->band ? "Grandes et moyennes ondes" :
-             s->ps[0] ? "Aucun texte diffusé." : "Pas de nom de station.", p->low);
+        text(45, 269, BODY, tr(a->scanning ? T_RADIO_SEARCHING :
+             a->band ? T_RADIO_AM_BANDS :
+             s->ps[0] ? T_RADIO_NO_TEXT : T_RADIO_NO_NAME), p->low);
 }
 
 void radio_draw(void)
 {
     const MicomAudio *a = &ui.audio;
     if (ui.page == PRESETS || ui.page == STATIONS) {
-        char page[] = "Stations FM   1 / 4";
-        page[9] = a->band ? 'A' : 'F';
-        page[14] += ui.scroll;
-        char progress[] = "Recherche  0 / 10";
-        progress[11] += a->progress <= 9 ? a->progress : 9;
-        const char *title = ui.saving ? "Choisissez une mémoire" : ui.page == PRESETS ?
-                            (a->band ? "Mémoires AM" : "Mémoires FM") : a->scanning ? progress : page;
-        centered((LabRect){168, 88, ui.page == PRESETS ? 389 : 295, 52}, TITLE,
-                 ui.status < 0 ? "Non confirmé" : ui.status ? "En cours..." : title,
+        char page[40];
+        const char *title;
+        if (ui.status)
+            title = tr(ui.status < 0 ? T_UNCONFIRMED : T_IN_PROGRESS);
+        else if (ui.saving)
+            title = tr(T_RADIO_CHOOSE_PRESET);
+        else if (ui.page == PRESETS)
+            title = tr(a->band ? T_RADIO_PRESETS_AM : T_RADIO_PRESETS_FM);
+        else {
+            int scan = a->scanning;
+            char *end = append(page, tr(scan ? T_RADIO_SCAN :
+                               a->band ? T_RADIO_STATIONS_AM : T_RADIO_STATIONS_FM));
+            end = append(end, scan ? "  " : "   ");
+            end = append_number(end, scan ? (a->progress <= 9 ? a->progress : 9) : ui.scroll + 1);
+            append(end, scan ? " / 10" : " / 4");
+            title = page;
+        }
+        centered((LabRect){168, 88, ui.page == PRESETS ? 389 : 295, 52}, TITLE, title,
                  ui.status < 0 ? p->caution : p->ink);
         return;
     }

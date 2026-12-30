@@ -1,12 +1,18 @@
 # Media Nav Firmware
 
-Media Nav Firmware is a replacement dashboard for Renault and Dacia Media Nav Evolution 9.1.3. It brings radio, USB music, Bluetooth calls and wired Android Auto together on the original touchscreen. The French-language interface runs on Windows CE and keeps the LG services for audio, Bluetooth and vehicle data.
+Media Nav Firmware is a replacement dashboard for Renault and Dacia Media Nav Evolution 9.1.3. It brings radio, USB music, Bluetooth calls and wired Android Auto together on the original touchscreen. It runs on Windows CE and keeps the LG services for audio, Bluetooth and vehicle data.
 
 **[Try the live demo](https://medianav-clio.ultimex.chatgpt.site)** · [Compare downloads](#choose-a-download) · [Run the tests](#run-the-firmware-tests-on-linux) · [Emulator guide](https://github.com/guilhem/medianav-lab/tree/main/docs/firmware)
 
 [![Open the demo. The home screen shows FM radio, Android Auto and a vehicle status strip.](assets/readme/dashboard.png)](https://medianav-clio.ultimex.chatgpt.site)
 
 *The 800 × 480 home screen running in QEMU with simulated vehicle data.*
+
+## Choose the dashboard language
+
+The dashboard starts in French. Tap **Réglages** at the bottom right, then choose **Français**, **English**, **Español**, **Italiano** or **Deutsch** in the top row. Labels change immediately. The installed dashboard remembers your choice after a restart. The public overlay keeps it for the session.
+
+Android Auto uses the phone's language. Station names and track titles stay as supplied by the source.
 
 ## Try it in your browser
 
@@ -16,7 +22,7 @@ In the emulator, connecting the simulated phone opens Android Auto. Disconnectin
 
 ## Choose a download
 
-[GitHub Releases](https://github.com/guilhem/medianav-firmware/releases) provides two ZIPs and `SHA256SUMS`. The demo shows the current interface, which can differ from a tagged build.
+[GitHub Releases](https://github.com/guilhem/medianav-firmware/releases) provides two ZIPs and `SHA256SUMS`. The browser demo and tagged builds may differ from the current source.
 
 | Download | Use in the emulator |
 | --- | --- |

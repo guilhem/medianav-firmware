@@ -2,13 +2,25 @@
 #pragma once
 #include "raster.h"
 
+/* Stored in preferences. Keep these values stable. */
+enum Language { LANG_FR = 0, LANG_EN = 1, LANG_ES = 2, LANG_IT = 3, LANG_DE = 4, LANG_COUNT };
+enum TextId {
+    T_NONE,
+#define MESSAGE(id, fr, en, es, it, de) T_##id,
+#include "messages.def"
+#undef MESSAGE
+    T_COUNT
+};
+const char *tr(enum TextId id);
+char decimal_separator(void);
+
 enum Page {
     HOME, RADIO, MEDIA, SETTINGS, TABS,
     PRESETS = TABS, STATIONS, SOUND, TONE, OPTIONS, APPEARANCE, CLOCK, TRIP, ECO, SYSTEM,
     TRACKS, VIDEO, BLUETOOTH, CALL, VEHICLE, SENSORS
 };
 enum UiAction {
-    GO = 100, OPEN_RADIO, DARK, THEME, CLOCK_FORMAT, CLOCK_ADJUST,
+    GO = 100, OPEN_RADIO, DARK, THEME, LANGUAGE, CLOCK_FORMAT, CLOCK_ADJUST,
     SAVE_MODE, SCROLL, GAIN, PHONE_MUTE, VIDEO_FORMAT
 };
 
@@ -30,6 +42,7 @@ typedef struct {
     enum LabPlayer player;
     int connected, volume, unmuted, mkv;
     Bluetooth bluetooth;
+    enum Language language;
     int banner, theme, dark, standby, minutes, twelve, clock_offset, save_error;
     int seen;
     unsigned code, value, temperature;
@@ -47,7 +60,7 @@ enum Icon {
     NONE, HOUSE, RECEIVER, PLAYER, SLIDERS, SPEAKER, PAUSE, RIGHT, MARK,
     BACK, POWER, PHONE, HANDSET, HANGUP, NEXT, PREV, SEEK_UP, SEEK_DOWN, PLUS, MINUS,
     CHECK, FORWARD, MUSIC, BT, SUN, MOON, CLOCK_FACE, CAR, ROUTE, SYSTEM_INFO, TONE_BARS,
-    AUTO_THEME, RELOAD, LIST, SAVE, SHUFFLE, REPEAT, STOP, MUTE, USB, SCREEN,
+    AUTO_THEME, RELOAD, LIST, SAVE, SHUFFLE, REPEAT, STOP, MUTE, USB, SCREEN, GLOBE,
 };
 enum ButtonStyle { NORMAL, TAB, AREA, MENU, TRACK, SLOT, STATION, SYMBOL };
 void icon(enum Icon symbol, int x, int y, Color color);

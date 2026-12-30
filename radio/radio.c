@@ -9,7 +9,7 @@ int radio_valid(int band, unsigned khz)
     return band == 1 && ((khz >= 149 && khz <= 283) || (khz >= 522 && khz <= 1611));
 }
 
-void radio_frequency(char label[RADIO_LABEL], unsigned khz)
+void radio_frequency(char label[RADIO_LABEL], unsigned khz, char decimal)
 {
     char *p = label;
     if (radio_valid(1, khz)) {
@@ -32,7 +32,7 @@ void radio_frequency(char label[RADIO_LABEL], unsigned khz)
         *p++ = '1';
     *p++ = '0' + khz / 10000 % 10;
     *p++ = '0' + khz / 1000 % 10;
-    *p++ = ',';
+    *p++ = decimal;
     *p++ = '0' + khz / 100 % 10;
     if (khz % 100)
         *p++ = '0' + khz / 10 % 10;

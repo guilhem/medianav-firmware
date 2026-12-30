@@ -12,4 +12,4 @@ typedef struct {
 } RadioStation;
 
 int radio_valid(int band, unsigned khz);
-void radio_frequency(char label[RADIO_LABEL], unsigned khz);
+void radio_frequency(char label[RADIO_LABEL], unsigned khz, char decimal);

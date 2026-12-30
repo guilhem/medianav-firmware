@@ -55,18 +55,18 @@ void usb_layout(void)
         }
         return;
     }
-    icon_button((LabRect){304, 88, 148, 52}, "Titres", s->count ? GO : LAB_NONE, TRACKS, -1, LIST);
-    icon_button((LabRect){462, 88, 164, 52}, "Actualiser",
+    icon_button((LabRect){304, 88, 148, 52}, tr(T_USB_TRACKS), s->count ? GO : LAB_NONE, TRACKS, -1, LIST);
+    icon_button((LabRect){462, 88, 164, 52}, tr(T_REFRESH),
                 s->state || s->scanning ? LAB_NONE : LAB_USB_SCAN, 0, -1, RELOAD);
     if (ui.player)
-        icon_button((LabRect){636, 88, 140, 52}, "Vidéo", GO, VIDEO, -1, SCREEN);
+        icon_button((LabRect){636, 88, 140, 52}, tr(T_USB_VIDEO), GO, VIDEO, -1, SCREEN);
     transport(live);
-    icon_button((LabRect){530, 168, 228, 58}, "Aléatoire", live ? LAB_USB_SHUFFLE : LAB_NONE,
+    icon_button((LabRect){530, 168, 228, 58}, tr(T_USB_SHUFFLE), live ? LAB_USB_SHUFFLE : LAB_NONE,
                 !s->shuffle, s->shuffle, SHUFFLE);
-    icon_button((LabRect){530, 237, 228, 58}, s->repeat == LOCAL_REPEAT_ONE ? "Répéter le titre" :
-                s->repeat == LOCAL_REPEAT_ALL ? "Tout répéter" : "Sans répétition",
+    icon_button((LabRect){530, 237, 228, 58}, tr(s->repeat == LOCAL_REPEAT_ONE ? T_USB_REPEAT_ONE :
+                   s->repeat == LOCAL_REPEAT_ALL ? T_USB_REPEAT_ALL : T_USB_REPEAT_OFF),
                 live ? LAB_USB_REPEAT : LAB_NONE, (s->repeat + 1) % 3, !!s->repeat, REPEAT);
-    icon_button((LabRect){530, 306, 228, 58}, "Arrêter", s->state ? LAB_USB_STOP : LAB_NONE, 0, -1, STOP);
+    icon_button((LabRect){530, 306, 228, 58}, tr(T_STOP), s->state ? LAB_USB_STOP : LAB_NONE, 0, -1, STOP);
 }
 
 static const char *duration(char buf[12], unsigned ms)
@@ -84,26 +84,26 @@ void usb_draw(void)
     const LocalAudioStatus *s = &ui.usb;
     if (ui.page == TRACKS) {
         char digits[12] = "";
-        text(190, 123, TITLE, s->partial ? "Liste partielle" : "Titres USB",
+        text(190, 123, TITLE, tr(s->partial ? T_USB_PARTIAL_LIST : T_USB_LIST_TITLE),
              s->partial ? p->caution : p->ink);
-        text(427, 120, BODY, "Page", p->low);
+        text(427, 120, BODY, tr(T_USB_PAGE), p->low);
         text(489, 120, BUTTON, number(digits + 11, ui.scroll + 1), p->ink);
         text(524, 120, BODY, "/", p->low);
         text(550, 120, BUTTON, number(digits + 11, (s->count + PER_PAGE - 1) / PER_PAGE), p->ink);
         return;
     }
-    text(24, 123, TITLE, "Musique USB", p->ink);
+    text(24, 123, TITLE, tr(T_USB_MUSIC), p->ink);
     panel((LabRect){24, 150, 476, 233});
     panel((LabRect){512, 150, 264, 233});
-    static const char *const errors[] = {
-        "", "Clé déconnectée", "Aucun titre sur la clé", "Format non pris en charge",
-        "Lecture impossible", "Sortie audio indisponible"
+    static const enum TextId errors[] = {
+        T_NONE, T_USB_ERR_DISCONNECTED, T_USB_ERR_EMPTY, T_USB_ERR_FORMAT,
+        T_USB_ERR_PLAYBACK, T_USB_ERR_OUTPUT
     };
-    const char *state = s->scanning ? "Recherche des titres..." :
-                        s->partial && !s->count ? "Liste partielle" : s->error ? errors[s->error] :
-                        !ui.enabled ? "Lecture seule" : ui.status < 0 ? "Source non confirmée" :
-                        ui.status ? "En attente..." : s->state == LOCAL_PLAYING ? "En lecture" :
-                        s->state == LOCAL_PAUSED ? "En pause" : "Prêt";
+    const char *state = tr(s->scanning ? T_USB_SCANNING :
+                           s->partial && !s->count ? T_USB_PARTIAL_LIST : s->error ? errors[s->error] :
+                           !ui.enabled ? T_READ_ONLY : ui.status < 0 ? T_USB_SOURCE_UNCONFIRMED :
+                           ui.status ? T_USB_WAITING : s->state == LOCAL_PLAYING ? T_MEDIA_PLAYING :
+                           s->state == LOCAL_PAUSED ? T_MEDIA_PAUSED : T_READY);
     text(44, 182, BUTTON, state, s->error || ui.status < 0 ? p->caution : p->accent);
     if (s->count && s->track >= 0) {
         char label[24];
@@ -112,7 +112,7 @@ void usb_draw(void)
         text(480 - text_width(BUTTON, label), 182, BUTTON, label, p->low);
     }
     fit_text(44, 223, 435, TITLE, s->count ? ui.track_title(s->track < 0 ? 0 : s->track) :
-              "MP3, WAV et WMA", p->ink);
+              tr(T_USB_FORMATS), p->ink);
     char digits[12];
     text(44, 255, BODY, duration(digits, s->elapsed_ms), p->low);
     const char *end = duration(digits, s->duration_ms);
