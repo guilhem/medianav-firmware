@@ -125,8 +125,10 @@ void vehicle_banner(void)
     fill((LabRect){694, 26, 1, 42}, p->low);
     centered((LabRect){14, 15, 88, 22}, CAPTION, tr(T_VEHICLE_TIME), accent);
     centered((LabRect){14, 38, 88, 36}, ui.twelve ? CAPTION : BUTTON, time, white);
+#ifndef MEDIANAV_PREVIEW
     centered((LabRect){695, 15, 92, 22}, CAPTION, tr(T_VEHICLE_OUTSIDE_BANNER), accent);
     outside(741, 56, BUTTON, white);
+#endif
 }
 
 void vehicle_strip(void)

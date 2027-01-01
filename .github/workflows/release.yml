@@ -1,17 +1,44 @@
 name: Media Nav 9.1.3
 
 on:
+  push:
+  pull_request:
   release:
     types: [published]
   workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: medianav-firmware
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: guilhem/medianav-lab
+          ref: main
+          path: medianav-lab
+          persist-credentials: false
+      - name: Install host test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libssl-dev dosfstools fdisk mtools
+      - name: Test firmware, recovery, storage faults and interrupted updates
+        working-directory: medianav-lab
+        run: make test-ci
+
   firmware:
-    if: github.repository == 'guilhem/medianav-firmware' && (github.event_name == 'release' || github.ref == 'refs/heads/main')
+    needs: checks
+    permissions:
+      contents: write
+      packages: write
+    if: github.repository == 'guilhem/medianav-firmware' && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     environment: firmware-release
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -34,13 +61,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: PATH="$RUNNER_TEMP:$PATH" bash tools/release-inputs.sh
 
-      - name: Compile the dashboard and USB driver
+      - name: Compile the preview, lab dashboard and USB driver
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y python3-cryptography
           bash tools/release-build.sh
 
-      - name: Package both firmware ZIPs with the public JVC test identity
+      - name: Build and verify disposable install and restore sticks
+        run: |
+          keys=$(mktemp -d "$RUNNER_TEMP/issuer.XXXXXX")
+          trap 'rm -rf "$keys"' EXIT
+          make permanent KEYS="$keys" UNIT= STOCK="$PWD/private/stock"
+          "$PYTHON" -I tools/check-permanent.py build/permanent "$keys/signing.key"
+
+      - name: Package the preview and the full lab fixture with its public JVC test identity
         env:
           MEDIANAV_JVC_TEST_PEM: ${{ secrets.MEDIANAV_JVC_TEST_PEM }}
         run: |

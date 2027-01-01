@@ -2,6 +2,13 @@
 #include <windows.h>
 #include "audio.h"
 #include "micom_radio.h"
+#ifdef MEDIANAV_PREVIEW
+static int control(LabRequest request, const MicomAudio *a)
+{
+    (void)request;
+    return lab_set_audio(a, 0, 0);
+}
+#else
 #include "policy.h"
 
 IMPORT HWND FindWindowW(const wchar_t *, const wchar_t *);
@@ -79,6 +86,8 @@ static int control(LabRequest request, const MicomAudio *a)
     }
     return changed;
 }
+
+#endif
 
 static HANDLE open_mapping(const wchar_t *name)
 {

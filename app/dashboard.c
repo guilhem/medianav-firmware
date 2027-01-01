@@ -330,8 +330,16 @@ static void layout(void)
         control((LabRect){12 + 194 * i, 399, 194, 77}, tr(pages[i]), i == RADIO ? OPEN_RADIO : GO,
                     i, tab() == i, nav_icons[i], TAB);
     const struct PhoneStatus *phone = &phones[ui.phone];
+#ifdef MEDIANAV_PREVIEW
+    if (ui.banner)
+        button((LabRect){700, 16, 80, 60}, "LG", LAB_QUIT, 0, -1);
+    else
+        icon_button((LabRect){644, 14, 132, 60}, "LG", LAB_QUIT, 0, -1, BACK);
+#endif
     if (!ui.banner) {
+#ifndef MEDIANAV_PREVIEW
         icon_button((LabRect){644, 14, 132, 60}, tr(T_STANDBY), DARK, 1, -1, POWER);
+#endif
         if (ui.bluetooth.call) {
             if (ui.page != CALL)
                 icon_button((LabRect){432, 14, 200, 60}, tr(T_CALL), GO, CALL, 1, HANDSET);

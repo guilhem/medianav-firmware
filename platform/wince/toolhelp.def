@@ -1,0 +1,6 @@
+LIBRARY TOOLHELP.dll
+EXPORTS
+    CreateToolhelp32Snapshot
+    CloseToolhelp32Snapshot
+    Process32First
+    Process32Next

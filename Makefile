@@ -45,7 +45,8 @@ build/libcoredll.a: $(WINCE_SDK)/defs/coredll.def
 build/libwave.a: platform/wince/wave.def
 build/libole32.a: platform/wince/ole32.def
 build/libdriver.a: platform/wince/coredll-extra.def
-build/libcoredll.a build/libwave.a build/libdriver.a build/libole32.a: | build
+build/libtoolhelp.a: platform/wince/toolhelp.def
+build/libcoredll.a build/libwave.a build/libdriver.a build/libole32.a build/libtoolhelp.a: | build
 	"$(RETRO)/bin/llvm-dlltool" -m r4000 -d $< -l $@
 
 build/bearssl/libbearssl.a: $(BEARSSL)/Makefile $(wildcard $(BEARSSL)/src/*/*.c $(BEARSSL)/src/*.h $(BEARSSL)/inc/*.h) \
@@ -108,7 +109,71 @@ export STOCK
 unexport MEDIANAV_JVC_TEST_PEM
 bundles: private export MEDIANAV_JVC_TEST_PEM := $(value MEDIANAV_JVC_TEST_PEM)
 firmware release: private export MEDIANAV_UNIT_PEM := $(value MEDIANAV_UNIT_PEM)
-firmware release bundles installer: overlay build/rt/installed.exe
-	$(PYTHON) -I tools/firmware.py $@ "$(RETRO)/bin/clang" $(CE_TARGET) -std=c23 -Os -Wall -Wextra -Werror \
-	    -Iplatform/wince/include -I"$(BEARSSL)/inc" -fuse-ld=lld platform/wince/setup.c \
-	    build/bearssl/libbearssl.a build/libdriver.a build/libcoredll.a -Wl,-e,WinMain,--no-insert-timestamp,--gc-sections
+PREVIEW_FLAGS := $(CE_TARGET) -Os -Wall -Wextra -Werror -Iplatform/wince/include -fuse-ld=lld \
+                 -Wl,-e,WinMain,--no-insert-timestamp,--gc-sections
+
+PREVIEW_FLAGS += -Iplatform/wince -Ibuild/rt -I"$(BEARSSL)/inc"
+# LLD's COFF P sets IMAGE_SCN_MEM_NOT_PAGED. Preserve the existing R/W/X
+# permissions. Otherwise CE can try to fetch code from a removed stick.
+PREVIEW_FLAGS += -Xlinker --Xlink=/section:.text,ERP -Xlinker --Xlink=/section:.rdata,RP \
+                 -Xlinker --Xlink=/section:.data,RWP
+PREVIEW_COMMON := Makefile platform/wince/stock.c build/rt/stock.h \
+                  $(wildcard platform/wince/*.h platform/wince/include/*.h)
+PREVIEW_UI := platform/wince/setup.c platform/wince/session.c platform/wince/preview.c \
+              platform/wince/micom_radio.c projection/rt_crt.c $(APP) $(HEADERS)
+PREVIEW_LIBS := build/bearssl/libbearssl.a build/libdriver.a build/libcoredll.a
+PREVIEW_TOOLS := build/rt/Update.exe build/rt/RestoreLG.exe
+
+build/rt/stock.h: tools/firmware.py
+	@mkdir -p $(@D)
+	$(PYTHON) -I tools/firmware.py stock > $@
+
+build/rt/partner.h: tools/firmware.py build/rt/Update.exe
+	$(PYTHON) -I tools/firmware.py partner > $@
+
+build/rt/Update.pe: $(PREVIEW_COMMON) $(PREVIEW_UI) $(PREVIEW_LIBS)
+	"$(RETRO)/bin/clang" $(CFLAGS_APP) $(PREVIEW_FLAGS) -DMEDIANAV_PREVIEW $(filter %.c %.a,$^) -o $@
+
+build/rt/RestoreLG.pe: $(PREVIEW_COMMON) platform/wince/restore.c build/rt/partner.h $(PREVIEW_LIBS)
+	"$(RETRO)/bin/clang" $(PREVIEW_FLAGS) -std=c11 $(filter %.c %.a,$^) -o $@
+
+$(PREVIEW_TOOLS): %.exe: %.pe tools/firmware.py
+	$(PYTHON) -I tools/firmware.py seal $< > $@
+
+firmware release bundles: overlay build/rt/installed.exe
+firmware release bundles installer: $(PREVIEW_TOOLS)
+	$(PYTHON) -I tools/firmware.py $@
+
+# Permanent installation. KEYS holds the project signing key and is private.
+# UNIT optionally names a directory with unit.pem and unit.key.
+KEYS ?= private/permanent
+UNIT ?=
+REVISION ?= 1
+P := platform/wince/permanent
+PERMANENT_OUT ?= build/permanent
+.PHONY: permanent
+permanent: $(PERMANENT_OUT)/Special_tool.exe $(PERMANENT_OUT)/Dashboard.exe build/rt/rtaausb.dll
+	$(PYTHON) -I tools/permanent.py kit "$(KEYS)" "$(PERMANENT_OUT)" "$(REVISION)" build/rt/rtaausb.dll \
+	    "$(RT)/core/tests/data/gal-root.pem" $(if $(UNIT),"$(UNIT)")
+
+# Follow KEYS even when the output directory is reused.
+$(PERMANENT_OUT)/issuer.h: FORCE
+	@mkdir -p $(@D)
+	@$(PYTHON) -I tools/permanent.py issuer "$(KEYS)" > $@.new
+	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
+
+$(PERMANENT_OUT)/Dashboard.exe: private CFLAGS_APP += -DMEDIANAV_INSTALL -DMEDIANAV_SUPERVISED
+$(PERMANENT_OUT)/Dashboard.exe: $(APPMAIN_INPUTS) platform/wince/policy.c $(P)/boot.h
+	@mkdir -p $(@D)
+	$(link_appmain)
+
+$(PERMANENT_OUT)/Launch.exe: $(P)/boot.c $(P)/update.c $(P)/boot.h $(P)/disk.h $(PERMANENT_OUT)/issuer.h \
+                             build/rt/stock.h $(PREVIEW_LIBS)
+	"$(RETRO)/bin/clang" $(PREVIEW_FLAGS) -std=c11 -I"$(PERMANENT_OUT)" $(filter %.c %.a,$^) -o $@
+
+$(PERMANENT_OUT)/launcher.h: $(PERMANENT_OUT)/Launch.exe tools/permanent.py
+	$(PYTHON) -I tools/permanent.py launcher $< > $@
+
+$(PERMANENT_OUT)/Special_tool.exe: $(P)/install.c $(P)/disk.h $(PERMANENT_OUT)/launcher.h build/rt/stock.h \
+                                   build/libtoolhelp.a $(PREVIEW_LIBS)
+	"$(RETRO)/bin/clang" $(PREVIEW_FLAGS) -std=c11 -I"$(PERMANENT_OUT)" $(filter %.c %.a,$^) -o $@

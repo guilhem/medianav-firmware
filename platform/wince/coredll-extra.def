@@ -1,5 +1,6 @@
 LIBRARY COREDLL.dll
 EXPORTS
+    GetWindowThreadProcessId
     RegisterDevice
     DeregisterDevice
     AllocPhysMem

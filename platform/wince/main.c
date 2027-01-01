@@ -8,102 +8,37 @@
 #include "blue_service.h"
 #include "local_audio.h"
 #include <string.h>
+#include "window.h"
 enum { RADIO_TIMER = 4 };
 #include "projection_wince.h"
 enum { PROJECTION_TIMER = 3 };
-
-/* The WinCE MIPS ABI declarations for the coredll imports used here. */
-typedef void *Handle;
-typedef long (*WindowProc)(Handle, unsigned, unsigned, long);
-
-typedef struct {
-    unsigned style;
-    WindowProc proc;
-    int class_extra, window_extra;
-    Handle instance, icon, cursor, background;
-    const wchar_t *menu_name, *class_name;
-} WindowClass;
-
-typedef struct {
-    Handle window;
-    unsigned message, wparam;
-    long lparam;
-    unsigned time;
-    long x, y;
-} Message;
 
 typedef struct {
     Handle process, thread;
     unsigned process_id, thread_id;
 } ProcessInfo;
 
-typedef struct {
-    Handle dc;
-    int erase;
-    long left, top, right, bottom;
-    int restore, update;
-    unsigned char reserved[32];
-} Paint;
-
-typedef struct {
-    unsigned size;
-    long width, height;
-    unsigned short planes, bit_count;
-    unsigned compression, image_size;
-    long x_pixels_per_meter, y_pixels_per_meter;
-    unsigned colors_used, colors_important;
-    unsigned masks[3];
-} BitmapInfo;
-
-_Static_assert(sizeof(WindowClass) == 40, "WinCE window class layout");
-_Static_assert(sizeof(Message) == 28, "WinCE message layout");
-_Static_assert(offsetof(BitmapInfo, masks) == 40, "WinCE DIB masks offset");
-_Static_assert(sizeof(wchar_t) == 2, "WinCE wide characters");
-
-#define IMPORT __declspec(dllimport)
-IMPORT unsigned short RegisterClassW(const WindowClass *);
-IMPORT Handle CreateWindowExW(unsigned, const wchar_t *, const wchar_t *,
-                              unsigned, int, int, int, int, Handle, Handle,
-                              Handle, void *);
-IMPORT int DestroyWindow(Handle);
-IMPORT long DefWindowProcW(Handle, unsigned, unsigned, long);
-IMPORT int GetMessageW(Message *, Handle, unsigned, unsigned);
-IMPORT long DispatchMessageW(const Message *);
-IMPORT void PostQuitMessage(int);
-IMPORT Handle BeginPaint(Handle, Paint *);
-IMPORT int EndPaint(Handle, const Paint *);
-IMPORT int InvalidateRect(Handle, const void *, int);
-IMPORT Handle CreateCompatibleDC(Handle);
-IMPORT Handle CreateDIBSection(Handle, const BitmapInfo *, unsigned, void **,
-                               Handle, unsigned);
-IMPORT Handle SelectObject(Handle, Handle);
-IMPORT int DeleteObject(Handle);
-IMPORT int DeleteDC(Handle);
-IMPORT int BitBlt(Handle, int, int, int, int, Handle, int, int, unsigned);
 IMPORT unsigned GetFileAttributesW(const wchar_t *);
 IMPORT int CreateProcessW(const wchar_t *, wchar_t *, void *, void *, int,
                           unsigned, void *, const wchar_t *, void *, ProcessInfo *);
 IMPORT int GetExitCodeProcess(Handle, unsigned *);
 IMPORT int CloseHandle(Handle);
-IMPORT unsigned SetTimer(Handle, unsigned, unsigned, void *);
-IMPORT int KillTimer(Handle, unsigned);
-IMPORT Handle FindWindowW(const wchar_t *, const wchar_t *);
 IMPORT unsigned GetModuleFileNameW(Handle, wchar_t *, unsigned);
 IMPORT void NKDbgPrintfW(const wchar_t *, ...);
 
-enum {
-    WIDTH = 800, HEIGHT = 480,
-    BI_BITFIELDS = 3, DIB_RGB_COLORS = 0, SRCCOPY = 0x00cc0020,
-    WM_DESTROY = 0x0002, WM_PAINT = 0x000f, WM_CLOSE = 0x0010,
-    WM_KILLFOCUS = 0x0008, WM_CANCELMODE = 0x001f, WM_CAPTURECHANGED = 0x0215,
-    WM_ERASEBKGND = 0x0014, WM_KEYDOWN = 0x0100, WM_LBUTTONDOWN = 0x0201,
-    WM_LBUTTONUP = 0x0202, WM_MOUSEMOVE = 0x0200, MK_LBUTTON = 1,
-    WM_TIMER = 0x0113, VK_ESCAPE = 0x1b, PLAYER_TIMER = 1, STILL_ACTIVE = 259
-};
+enum { PLAYER_TIMER = 1, STILL_ACTIVE = 259 };
 
 static const wchar_t player[] = L"\\Storage Card\\System\\SnurkPlayer.exe";
 static Handle window, memory_dc, child;
 static unsigned short *pixels;
+
+#ifdef MEDIANAV_SUPERVISED
+#include "permanent/boot.h"
+IMPORT Handle CreateEventW(void *, int, int, const wchar_t *);
+IMPORT int EventModify(Handle, unsigned long);
+static Handle health;
+static int painted;
+#endif
 
 static int camera, projected;
 static Handle bluetooth_window;
@@ -111,29 +46,13 @@ static const LabRequest idle = {0};
 static LabRequest usb_pending;
 static int usb_busy;
 
-typedef struct {
-    unsigned short year, month, weekday, day, hour, minute, second, millis;
-} LocalTime;
-IMPORT void GetLocalTime(LocalTime *);
-IMPORT int IsWindowVisible(Handle);
-IMPORT int GetWindowRect(Handle, long *);
 IMPORT Handle GetForegroundWindow(void);
-
-static int update_clock(void)
-{
-    LocalTime now;
-    GetLocalTime(&now);
-    return lab_set_clock(now.hour, now.minute);
-}
 
 /* The 9.1.3 manager paints climate and other notices in the same window.
    Reserve its exact footprint without moving the window or interpreting its content. */
 static int update_banner(void)
 {
-    Handle manager = FindWindowW(L"MGRMCM", NULL);
-    long r[4];
-    int visible = manager && IsWindowVisible(manager) && GetWindowRect(manager, r) &&
-                  r[0] == 108 && r[1] == 16 && r[2] == 690 && r[3] == 79;
+    int visible = manager_banner();
     if (!lab_set_banner(visible))
         return 0;
     NKDbgPrintfW(L"LAB AppMain banner=%d\n", visible);
@@ -339,9 +258,18 @@ static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lpa
     case WM_PAINT: {
         Paint paint;
         Handle dc = BeginPaint(hwnd, &paint);
+#ifdef MEDIANAV_SUPERVISED
+        painted = 0;
+#endif
         if (dc) {
-            BitBlt(dc, 0, 0, WIDTH, HEIGHT, memory_dc, 0, 0, SRCCOPY);
-            EndPaint(hwnd, &paint);
+            int drawn = BitBlt(dc, 0, 0, WIDTH, HEIGHT, memory_dc, 0, 0, SRCCOPY);
+            int ended = EndPaint(hwnd, &paint);
+#ifdef MEDIANAV_SUPERVISED
+            painted = drawn && ended;
+#else
+            (void)drawn;
+            (void)ended;
+#endif
         }
         return 0;
     }
@@ -401,6 +329,10 @@ static long window_proc(Handle hwnd, unsigned message, unsigned wparam, long lpa
             changed |= usb_update();
             if (changed)
                 refresh();
+#ifdef MEDIANAV_SUPERVISED
+            if (painted && health)
+                EventModify(health, 3); /* SetEvent on CE. */
+#endif
         }
         if (wparam == PROJECTION_TIMER) {
             projection_tick();
@@ -522,6 +454,9 @@ int WinMain(Handle instance, Handle previous, wchar_t *command, int show)
         NKDbgPrintfW(L"LAB Bluetooth listener=%d\n", !!bluetooth_window);
     }
     micom_ready();
+#ifdef MEDIANAV_SUPERVISED
+    health = CreateEventW(NULL, 0, 0, HEALTH_EVENT);
+#endif
     while ((status = GetMessageW(&msg, NULL, 0, 0)) > 0)
         DispatchMessageW(&msg);
     if (window)
