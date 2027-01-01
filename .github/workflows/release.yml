@@ -36,15 +36,14 @@ jobs:
   firmware:
     needs: checks
     permissions:
-      contents: write
-      packages: write
+      contents: read
+      packages: read
     if: github.repository == 'guilhem/medianav-firmware' && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     environment: firmware-release
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       PYTHON: /usr/bin/python3
-      PACKAGE: ghcr.io/guilhem/medianav-system
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -56,12 +55,12 @@ jobs:
           echo 'a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6  oras.tar.gz' | sha256sum -c
           tar -xzf oras.tar.gz -C "$RUNNER_TEMP" oras
 
-      - name: Verify the stock system and compiler
+      - name: Verify the compiler
         env:
           GH_TOKEN: ${{ github.token }}
-        run: PATH="$RUNNER_TEMP:$PATH" bash tools/release-inputs.sh
+        run: PATH="$RUNNER_TEMP:$PATH" bash tools/release-inputs.sh --compiler-only
 
-      - name: Compile the preview, lab dashboard and USB driver
+      - name: Prepare the pinned compiler and dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y python3-cryptography
@@ -71,36 +70,6 @@ jobs:
         run: |
           keys=$(mktemp -d "$RUNNER_TEMP/issuer.XXXXXX")
           trap 'rm -rf "$keys"' EXIT
-          make permanent KEYS="$keys" UNIT= STOCK="$PWD/private/stock"
-          "$PYTHON" -I tools/check-permanent.py build/permanent "$keys/signing.key"
-
-      - name: Package the preview and the full lab fixture with its public JVC test identity
-        env:
-          MEDIANAV_JVC_TEST_PEM: ${{ secrets.MEDIANAV_JVC_TEST_PEM }}
-        run: |
-          make bundles STOCK="$PWD/private/stock"
-          mv private/medianav-9.1.3-full.zip build/
-          cd build
-          wc -c medianav-9.1.3.zip medianav-9.1.3-full.zip
-          sha256sum medianav-9.1.3.zip medianav-9.1.3-full.zip > SHA256SUMS
-
-      - name: Attach both verified firmware ZIPs and checksums
-        if: github.event_name == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        working-directory: build
-        run: |
-          sha256sum -c SHA256SUMS
-          gh release upload "$TAG" medianav-9.1.3.zip medianav-9.1.3-full.zip SHA256SUMS
-
-      - name: Store the complete system in GitHub Packages
-        if: github.event_name == 'release'
-        working-directory: build
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sha256sum -c SHA256SUMS
-          printf '%s' "$GH_TOKEN" | "$RUNNER_TEMP/oras" push -u "$GITHUB_ACTOR" --password-stdin \
-            --artifact-type application/vnd.medianav.full.v1 \
-            "$PACKAGE:full-9.1.3-$GITHUB_SHA" medianav-9.1.3-full.zip:application/zip
+          make permanent KEYS="$keys" UNIT= REVISION=2
+          "$PYTHON" -I tools/check-permanent.py build/permanent "$keys/signing.key" 2 build/dist
+          (cd build/dist && sha256sum -c SHA256SUMS)

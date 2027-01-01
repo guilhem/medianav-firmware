@@ -16,6 +16,8 @@ fetch() {
     echo "$1  $2" | sha256sum -c
 }
 
-fetch 1879fab00dcb91e7568edee4de6ae21efff2fa58a4716c2934588f1f16880746 stock.tar.gz
 fetch 89f0c8d5e5b3b58a49c7a16938c892c6293312299bc16c209962febba135cbc2 retro.tar.xz
-tar -xzf stock.tar.gz
+if [[ ${1:-} != --compiler-only ]]; then
+    fetch 1879fab00dcb91e7568edee4de6ae21efff2fa58a4716c2934588f1f16880746 stock.tar.gz
+    tar -xzf stock.tar.gz
+fi

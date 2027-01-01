@@ -20,6 +20,3 @@ checkout medianav-android-auto EllieCZSK/medianav-android-auto 2104a4322d5b96d3e
 checkout h264bsd oneam/h264bsd 42bcb5d753ad86d84903354bf3c68423c28adb7b
 checkout rt-androidauto-wince guilhem/rt-androidauto-wince "$(awk '/^RT_REVISION :=/ {print $3}' projection/rt.mk)"
 git -C build/rt-androidauto-wince submodule update --init --depth=1 core
-
-make -j4 overlay build/rt/installed.exe build/rt/Update.exe build/rt/RestoreLG.exe
-(cd out && sha256sum -c SHA256SUMS)
